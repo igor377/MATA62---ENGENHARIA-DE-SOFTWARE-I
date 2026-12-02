@@ -52,10 +52,12 @@ O sistema é um monólito modular, particionado por domínio. As fronteiras entr
 | `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Parcial: falta o provedor de pagamento |
 | `capture` | Captura de tela e gravação de navegação | REQ 08-11 | A fazer |
 | `records` | Listagem, detalhes, relatórios e exportação em ZIP | REQ 12-15 | Parcial (sem relatório) |
+| `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | A fazer |
+| `anchoring` | Carimbo do tempo e assinatura externa das evidências | Nova demanda (ADR-0005) | A fazer |
 
-Dependências permitidas entre módulos: `identity` → `notification`, `credits` → `notification`, `records` → `storage` e `capture` → `credits`, `records`, `notification`, `storage`. O pacote `shared` não é um módulo: guarda o tratamento de erros e a auditoria, usados por todos.
+Dependências permitidas entre módulos: `identity` → `notification`, `credits` → `notification`, `records` → `storage`, `anchoring`, `capture` → `credits`, `records`, `notification`, `storage` e `organization` → `identity`, `notification`; `anchoring` não depende de ninguém. O pacote `shared` não é um módulo: guarda o tratamento de erros e a auditoria, usados por todos.
 
-As características prioritárias são segurança, auditabilidade, confiabilidade e rastreabilidade.
+As características prioritárias são segurança, auditabilidade, confiabilidade, rastreabilidade e implantabilidade (ADR-0002).
 
 ## Como executar
 
