@@ -55,7 +55,12 @@ public class AuditLog {
 	/** Transação própria: a falha continua registrada mesmo quando a operação de quem chama é desfeita. */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public void recordFailure(AuditOperation operation, UUID userId, String detail) {
-		repository.insert(entry(operation, AuditResult.FALHA, userId, null, detail));
+		recordFailure(operation, userId, null, detail);
+	}
+
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public void recordFailure(AuditOperation operation, UUID userId, UUID resourceId, String detail) {
+		repository.insert(entry(operation, AuditResult.FALHA, userId, resourceId, detail));
 	}
 
 	private static AuditRepository.Entry entry(AuditOperation operation, AuditResult result, UUID userId,
