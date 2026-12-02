@@ -16,9 +16,10 @@ class ModularityTests {
 	}
 
 	@Test
-	void listaOsSeisModulos() {
+	void listaOsOitoModulos() {
 		assertThat(modules.stream().map(ApplicationModule::getIdentifier).map(Object::toString))
-			.containsExactlyInAnyOrder("identity", "credits", "capture", "records", "notification", "storage");
+			.containsExactlyInAnyOrder("identity", "credits", "capture", "records", "notification", "storage",
+					"organization", "anchoring");
 	}
 
 }
