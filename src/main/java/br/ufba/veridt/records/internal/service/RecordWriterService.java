@@ -1,0 +1,117 @@
+package br.ufba.veridt.records.internal.service;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
+
+import br.ufba.veridt.records.NewRecord;
+import br.ufba.veridt.records.NewRecordFile;
+import br.ufba.veridt.records.RecordClosedException;
+import br.ufba.veridt.records.RecordFileAlreadyAttachedException;
+import br.ufba.veridt.records.RecordFileKind;
+import br.ufba.veridt.records.RecordFileMismatchException;
+import br.ufba.veridt.records.RecordFileRef;
+import br.ufba.veridt.records.RecordNotFoundException;
+import br.ufba.veridt.records.RecordRef;
+import br.ufba.veridt.records.RecordStatus;
+import br.ufba.veridt.records.RecordWriter;
+import br.ufba.veridt.records.internal.audit.RecordsAuditOperation;
+import br.ufba.veridt.records.internal.domain.ContentRecord;
+import br.ufba.veridt.records.internal.domain.ContentRecordFile;
+import br.ufba.veridt.records.internal.repository.ContentRecordFileRepository;
+import br.ufba.veridt.records.internal.repository.ContentRecordRepository;
+import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.storage.FileStorage;
+import jakarta.validation.Valid;
+
+@Service
+@Validated
+public class RecordWriterService implements RecordWriter {
+
+	private static final Map<String, String> EXTENSIONS = Map.of("image/png", "png", "image/jpeg", "jpg",
+			"image/webp", "webp", "video/webm", "webm", "video/mp4", "mp4", "video/mp2t", "ts");
+
+	private final ContentRecordRepository records;
+	private final ContentRecordFileRepository files;
+	private final FileStorage storage;
+	private final AuditLog auditLog;
+
+	public RecordWriterService(ContentRecordRepository records, ContentRecordFileRepository files,
+			FileStorage storage, AuditLog auditLog) {
+		this.records = records;
+		this.files = files;
+		this.storage = storage;
+		this.auditLog = auditLog;
+	}
+
+	@Override
+	@Transactional
+	public RecordRef start(UUID ownerId, @Valid NewRecord request) {
+		ContentRecord record = records.saveAndFlush(new ContentRecord(ownerId, request.title(), request.url(),
+				request.responsibleName(), Instant.now()));
+		auditLog.recordSuccess(RecordsAuditOperation.REGISTRO_INICIADO, ownerId, record.getId());
+		return new RecordRef(record.getId(), record.getNumber());
+	}
+
+	@Override
+	@Transactional
+	public RecordFileRef attach(UUID recordId, @Valid NewRecordFile request) {
+		ContentRecord record = records.findForUpdate(recordId).orElseThrow(RecordNotFoundException::new);
+		if (!record.isInProgress()) {
+			auditLog.recordFailure(RecordsAuditOperation.ARQUIVO_ANEXADO, record.getUserId(), record.getId(),
+					"REGISTRO_ENCERRADO");
+			throw new RecordClosedException();
+		}
+		boolean matches = storage.find(request.stored().key()).filter(request.stored()::equals).isPresent();
+		if (!matches) {
+			auditLog.recordFailure(RecordsAuditOperation.ARQUIVO_ANEXADO, record.getUserId(), record.getId(),
+					"ARQUIVO_DIVERGENTE");
+			throw new RecordFileMismatchException();
+		}
+		if (files.existsByStorageKey(request.stored().key())) {
+			throw new RecordFileAlreadyAttachedException();
+		}
+		int position = files.maxPosition(recordId) + 1;
+		ContentRecordFile file = files.saveAndFlush(new ContentRecordFile(recordId, position, request.kind(),
+				name(request.kind(), position, request.contentType()), request.stored().key(), request.contentType(),
+				request.stored().size(), request.stored().sha256(), request.pageUrl(), request.capturedAt()));
+		auditLog.recordSuccess(RecordsAuditOperation.ARQUIVO_ANEXADO, record.getUserId(), record.getId());
+		return new RecordFileRef(file.getId(), position, file.getName());
+	}
+
+	@Override
+	@Transactional
+	public void complete(UUID recordId) {
+		finish(recordId, RecordStatus.CONCLUIDO, RecordsAuditOperation.REGISTRO_CONCLUIDO);
+	}
+
+	@Override
+	@Transactional
+	public void interrupt(UUID recordId) {
+		finish(recordId, RecordStatus.INTERROMPIDO, RecordsAuditOperation.REGISTRO_INTERROMPIDO);
+	}
+
+	private void finish(UUID recordId, RecordStatus target, RecordsAuditOperation operation) {
+		ContentRecord record = records.findForUpdate(recordId).orElseThrow(RecordNotFoundException::new);
+		try {
+			if (record.finish(target, Instant.now())) {
+				auditLog.recordSuccess(operation, record.getUserId(), record.getId());
+			}
+		}
+		catch (RecordClosedException ex) {
+			auditLog.recordFailure(operation, record.getUserId(), record.getId(), "REGISTRO_ENCERRADO");
+			throw ex;
+		}
+	}
+
+	/** Nome gerado pelo sistema, usado no ZIP e no relatório: {@code imagem-0001.png}, {@code video-0002.webm}. */
+	static String name(RecordFileKind kind, int position, String contentType) {
+		String prefix = kind == RecordFileKind.IMAGEM ? "imagem" : "video";
+		return "%s-%04d.%s".formatted(prefix, position, EXTENSIONS.getOrDefault(contentType, "bin"));
+	}
+
+}
