@@ -26,6 +26,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import br.ufba.veridt.shared.tenancy.Permission;
+import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
 /**
  * Compra de créditos. O cabeçalho {@code Idempotency-Key} é obrigatório: repetir a requisição com a mesma chave
@@ -42,6 +44,7 @@ public class PurchaseController {
 		this.purchaseService = purchaseService;
 	}
 
+	@RequiresPermission(Permission.COMPRAR_CREDITOS)
 	@PostMapping("/purchases")
 	public ResponseEntity<PaymentResponse> purchase(Authentication authentication,
 			@RequestHeader("Idempotency-Key") @NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9_-]+") String idempotencyKey,
@@ -50,6 +53,7 @@ public class PurchaseController {
 		return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.payment());
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/payments")
 	public PaymentPageResponse payments(Authentication authentication,
 			@RequestParam(defaultValue = "0") @Min(0) int page,
@@ -57,6 +61,7 @@ public class PurchaseController {
 		return purchaseService.list(CurrentUser.id(authentication), page, size);
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/payments/{id}")
 	public PaymentResponse payment(Authentication authentication, @PathVariable UUID id) {
 		return purchaseService.find(CurrentUser.id(authentication), id);

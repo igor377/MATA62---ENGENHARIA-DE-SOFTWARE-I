@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import br.ufba.veridt.organization.internal.audit.OrganizationAuditOperation;
 import br.ufba.veridt.organization.internal.domain.Membership;
 import br.ufba.veridt.organization.internal.domain.Organization;
-import br.ufba.veridt.organization.internal.domain.Role;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.shared.audit.AuditLog;

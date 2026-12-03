@@ -9,9 +9,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 import br.ufba.veridt.identity.internal.dto.UserResponse;
 import br.ufba.veridt.identity.internal.service.CurrentUserService;
+import br.ufba.veridt.shared.tenancy.PermissionNotRequired;
 
 /** Usuário da sessão atual. Sem sessão, a cadeia de segurança responde 401 antes de chegar aqui. */
 @RestController
+@PermissionNotRequired
 @RequestMapping("/api/me")
 public class MeController {
 

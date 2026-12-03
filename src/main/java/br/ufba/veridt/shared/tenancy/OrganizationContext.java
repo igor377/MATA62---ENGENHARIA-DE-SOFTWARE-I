@@ -1,0 +1,43 @@
+package br.ufba.veridt.shared.tenancy;
+
+import java.io.Serializable;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Organização ativa da sessão e o papel do usuário nela (ADR-0003). Fica guardada na sessão (Spring Session JDBC,
+ * serializada: renomear a classe ou os campos invalida as sessões abertas) e, durante cada requisição, num thread-local
+ * lido pelos módulos sem dependerem de {@code organization}.
+ */
+public record OrganizationContext(UUID organizationId, Role role) implements Serializable {
+
+	/** Atributo da sessão HTTP que guarda a organização ativa. */
+	public static final String SESSION_ATTRIBUTE = "veridt.organizacaoAtiva";
+
+	private static final ThreadLocal<OrganizationContext> CURRENT = new ThreadLocal<>();
+
+	public OrganizationContext {
+		Objects.requireNonNull(organizationId);
+		Objects.requireNonNull(role);
+	}
+
+	/** Organização ativa da requisição atual, ou nulo quando não há (sem login ou fora de uma requisição). */
+	public static OrganizationContext current() {
+		return CURRENT.get();
+	}
+
+	/** Usado só pelo filtro que monta o contexto da requisição. */
+	public static void set(OrganizationContext context) {
+		if (context == null) {
+			CURRENT.remove();
+		}
+		else {
+			CURRENT.set(context);
+		}
+	}
+
+	public static void clear() {
+		CURRENT.remove();
+	}
+
+}

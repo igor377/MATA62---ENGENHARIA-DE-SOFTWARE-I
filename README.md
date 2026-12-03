@@ -25,6 +25,8 @@ Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.m
 
 - **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes e exportação em ZIP com verificação de integridade. O relatório (REQ 14) aguarda as decisões P5 e P8.
 
+- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Convites e gestão de membros vêm depois.
+
 A captura ainda será implementada; até lá, nenhum registro é criado pela aplicação.
 
 ## Stack
@@ -52,7 +54,7 @@ O sistema é um monólito modular, particionado por domínio. As fronteiras entr
 | `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Parcial: falta o provedor de pagamento |
 | `capture` | Captura de tela e gravação de navegação | REQ 08-11 | A fazer |
 | `records` | Listagem, detalhes, relatórios e exportação em ZIP | REQ 12-15 | Parcial (sem relatório) |
-| `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | Parcial: modelo (V9) e organização pessoal (V10) |
+| `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | Parcial: organização pessoal, organização ativa e permissões; faltam convites e membros |
 | `anchoring` | Carimbo do tempo e assinatura externa das evidências | Nova demanda (ADR-0005) | A fazer |
 
 Dependências permitidas entre módulos: `identity` → `notification`, `credits` → `notification`, `records` → `storage`, `anchoring`, `capture` → `credits`, `records`, `notification`, `storage` e `organization` → `identity`, `notification`; `anchoring` não depende de ninguém. O pacote `shared` não é um módulo: guarda o tratamento de erros e a auditoria, usados por todos.
@@ -125,7 +127,7 @@ Com JDK 25 instalado, `./mvnw spring-boot:run` roda a aplicação na máquina e 
 
 ## API
 
-Todas as rotas exigem login, exceto as marcadas como públicas. Erros seguem um formato padrão, com `status`, `code`, `message` e `errors` (campos inválidos).
+Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de créditos e registros também exigem uma permissão do papel na organização ativa; sem ela, respondem 403 `PERMISSAO_NEGADA`. Erros seguem um formato padrão, com `status`, `code`, `message` e `errors` (campos inválidos).
 
 | Método e rota | Acesso | Descrição |
 |---|---|---|
@@ -136,6 +138,8 @@ Todas as rotas exigem login, exceto as marcadas como públicas. Erros seguem um 
 | `POST /api/auth/login` | Público | Login com `email` e `password` em JSON; cria o cookie `SESSION`. Com o e-mail ainda não confirmado, responde 403 `EMAIL_NAO_CONFIRMADO` |
 | `POST /api/auth/logout` | Logado | Encerra a sessão |
 | `GET /api/me` | Logado | Dados do usuário logado |
+| `GET /api/organizations` | Logado | Organizações do usuário (`id`, `type`, `name`, `role`, `active`), da usada por último para a mais antiga. `name` é nulo na pessoal |
+| `PUT /api/organizations/active` | Logado | Troca a organização ativa (`{"organizationId": "..."}`) sem sair do sistema. Organização da qual não é membro responde 404 `ORGANIZACAO_NAO_ENCONTRADA` |
 | `POST /api/auth/password-reset` | Público | Pede o link de redefinição; responde 202 com e-mail cadastrado ou não |
 | `POST /api/auth/password-reset/confirm` | Público | Define a nova senha com o `token` do link |
 | `GET /api/credits/packages` | Logado | Pacotes à venda, com o total calculado |
@@ -155,7 +159,9 @@ Todas as rotas exigem login, exceto as marcadas como públicas. Erros seguem um 
 
 **Registros:** o status é `EM_ANDAMENTO`, `CONCLUIDO` ou `INTERROMPIDO`; um registro interrompido mantém e exporta as partes já salvas. Arquivos anexados não podem ser alterados nem apagados, e um registro encerrado não recebe arquivos: o próprio banco recusa. Antes do ZIP, cada arquivo é relido e tem o SHA-256 recalculado; se algum não conferir, nada é enviado e a falha vai para a auditoria.
 
-**CSRF:** todo `POST` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
+**Organizações e papéis:** a conta vale para todas as organizações da instalação das quais o usuário é membro: a pessoal, criada no cadastro, e as de escritórios. O login entra na organização usada por último (na primeira vez, a pessoal). Os papéis são `ADMINISTRADOR` (tudo), `REGISTRADOR` (capturar, consultar e exportar registros; consultar créditos) e `CONSULTA` (consultar e exportar registros; consultar créditos). Só o administrador compra créditos. Uma instalação dedicada (banco próprio) é outro sistema e exige outra conta.
+
+**CSRF:** todo `POST` e `PUT` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
 
 ## Testes
 

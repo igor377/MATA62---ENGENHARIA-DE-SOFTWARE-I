@@ -1,7 +1,7 @@
 package br.ufba.veridt.records;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static br.ufba.veridt.shared.tenancy.TenancyTestData.logado;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -40,6 +40,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.storage.FileStorage;
 import br.ufba.veridt.storage.InMemoryFileStorage;
 import br.ufba.veridt.storage.StoredFile;
@@ -48,7 +49,8 @@ import br.ufba.veridt.storage.StoredFile;
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import({ TestcontainersConfiguration.class, RecordsWebTests.TestBeans.class })
+@Import({ TestcontainersConfiguration.class, RecordsWebTests.TestBeans.class,
+		TenancyTestData.TodosAdministradores.class })
 class RecordsWebTests {
 
 	private static final String SITE = "https://exemplo.com/";
@@ -134,7 +136,7 @@ class RecordsWebTests {
 		RecordRef terceiro = iniciar(ana, "Terceiro", SITE);
 		iniciar(bruno, "De outro usuário", SITE);
 
-		mvc.perform(get("/api/records").param("size", "2").with(user(ana.toString())))
+		mvc.perform(get("/api/records").param("size", "2").with(logado(ana)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.totalElements").value(3))
 			.andExpect(jsonPath("$.totalPages").value(2))
@@ -143,7 +145,7 @@ class RecordsWebTests {
 			.andExpect(jsonPath("$.content[0].number").value(terceiro.number()))
 			.andExpect(jsonPath("$.content[0].status").value("EM_ANDAMENTO"))
 			.andExpect(jsonPath("$.content[1].id").value(segundo.id().toString()));
-		mvc.perform(get("/api/records").param("page", "1").param("size", "2").with(user(ana.toString())))
+		mvc.perform(get("/api/records").param("page", "1").param("size", "2").with(logado(ana)))
 			.andExpect(jsonPath("$.content[0].id").value(primeiro.id().toString()));
 	}
 
@@ -154,17 +156,17 @@ class RecordsWebTests {
 		RecordRef pelaUrl = iniciar(ana, "Outro", "https://loja.exemplo.com/oferta_especial");
 		writer.complete(cem.id());
 
-		mvc.perform(get("/api/records").param("status", "CONCLUIDO").with(user(ana.toString())))
+		mvc.perform(get("/api/records").param("status", "CONCLUIDO").with(logado(ana)))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(cem.id().toString()));
-		mvc.perform(get("/api/records").param("q", "100%").with(user(ana.toString())))
+		mvc.perform(get("/api/records").param("q", "100%").with(logado(ana)))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(cem.id().toString()));
-		mvc.perform(get("/api/records").param("q", "OFERTA_ESP").with(user(ana.toString())))
+		mvc.perform(get("/api/records").param("q", "OFERTA_ESP").with(logado(ana)))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(pelaUrl.id().toString()));
 		mvc.perform(get("/api/records").param("from", Instant.now().plus(1, ChronoUnit.HOURS).toString())
-			.with(user(ana.toString())))
+			.with(logado(ana)))
 			.andExpect(jsonPath("$.totalElements").value(0));
 	}
 
@@ -175,7 +177,7 @@ class RecordsWebTests {
 		anexar(registro, RecordFileKind.VIDEO, "video/webm");
 		anexar(registro, RecordFileKind.IMAGEM, "image/png");
 
-		mvc.perform(get("/api/records/" + registro.id()).with(user(ana.toString())))
+		mvc.perform(get("/api/records/" + registro.id()).with(logado(ana)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.responsible").value("Ana Souza"))
 			.andExpect(jsonPath("$.dataTypes[0]").value("IMAGEM"))
@@ -195,7 +197,7 @@ class RecordsWebTests {
 
 		for (String caminho : new String[] { "/api/records/" + doBruno.id(), "/api/records/" + doBruno.id() + "/export",
 				"/api/records/nao-e-uuid", "/api/records/" + UUID.randomUUID() }) {
-			mvc.perform(get(caminho).with(user(ana.toString())))
+			mvc.perform(get(caminho).with(logado(ana)))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.code").value("REGISTRO_NAO_ENCONTRADO"));
 		}
@@ -208,7 +210,7 @@ class RecordsWebTests {
 		StoredFile video = anexar(registro, RecordFileKind.VIDEO, "video/webm");
 		writer.complete(registro.id());
 
-		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(user(ana.toString())))
+		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isOk())
 			.andExpect(header().string("Content-Type", "application/zip"))
 			.andExpect(header().string("Content-Disposition",
@@ -236,7 +238,7 @@ class RecordsWebTests {
 		anexar(registro, RecordFileKind.VIDEO, "video/webm");
 		writer.interrupt(registro.id());
 
-		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(user(ana.toString())))
+		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isOk())
 			.andReturn()
 			.getResponse()
@@ -249,7 +251,7 @@ class RecordsWebTests {
 	void registroEmAndamentoNaoEExportado() throws Exception {
 		RecordRef registro = iniciar(ana, "Em andamento", SITE);
 
-		mvc.perform(get("/api/records/" + registro.id() + "/export").with(user(ana.toString())))
+		mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("REGISTRO_EM_ANDAMENTO"));
 	}
@@ -262,7 +264,7 @@ class RecordsWebTests {
 		writer.complete(registro.id());
 		storage.adulterar(segundo.key());
 
-		mvc.perform(get("/api/records/" + registro.id() + "/export").with(user(ana.toString())))
+		mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isUnprocessableContent())
 			.andExpect(header().doesNotExist("Content-Disposition"))
 			.andExpect(jsonPath("$.code").value("INTEGRIDADE_VIOLADA"));

@@ -27,9 +27,12 @@ import br.ufba.veridt.identity.UserRegistered;
 import br.ufba.veridt.organization.internal.domain.Membership;
 import br.ufba.veridt.organization.internal.domain.Organization;
 import br.ufba.veridt.organization.internal.domain.OrganizationType;
-import br.ufba.veridt.organization.internal.domain.Role;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
+import br.ufba.veridt.organization.internal.exception.OrganizationNotFoundException;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
+import br.ufba.veridt.organization.internal.service.MembershipService;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
 
@@ -46,14 +49,58 @@ class OrganizationModuleTests {
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate transaction;
 	private final ApplicationEventPublisher events;
+	private final MembershipService membershipService;
 
 	OrganizationModuleTests(OrganizationRepository organizations, MembershipRepository memberships, JdbcTemplate jdbc,
-			TransactionTemplate transaction, ApplicationEventPublisher events) {
+			TransactionTemplate transaction, ApplicationEventPublisher events, MembershipService membershipService) {
 		this.organizations = organizations;
 		this.memberships = memberships;
 		this.jdbc = jdbc;
 		this.transaction = transaction;
 		this.events = events;
+		this.membershipService = membershipService;
+	}
+
+	// ORG-03: organização ativa
+
+	@Test
+	void organizacaoPadraoEAPessoalAteOUsuarioEscolherOutra() {
+		UUID ana = usuario();
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
+		UUID pessoal = organizations.findByPersonalUserId(ana).orElseThrow().getId();
+		UUID escritorio = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, usuario(), "ADMINISTRADOR");
+			membro(id, ana, "CONSULTA");
+			return id;
+		});
+
+		assertThat(membershipService.defaultOrganization(ana))
+			.contains(new OrganizationContext(pessoal, Role.ADMINISTRADOR));
+
+		assertThat(membershipService.select(ana, escritorio.toString()))
+			.isEqualTo(new OrganizationContext(escritorio, Role.CONSULTA));
+		assertThat(membershipService.defaultOrganization(ana))
+			.contains(new OrganizationContext(escritorio, Role.CONSULTA));
+		assertThat(jdbc.queryForObject("SELECT papel FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?",
+				String.class, escritorio, ana))
+			.isEqualTo("CONSULTA");
+	}
+
+	@Test
+	void escolherOrganizacaoDaQualNaoEMembroOuIdInvalidoNaoEncontra() {
+		UUID ana = usuario();
+		UUID escritorio = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, usuario(), "ADMINISTRADOR");
+			return id;
+		});
+
+		for (String id : List.of(escritorio.toString(), UUID.randomUUID().toString(), "x", escritorio.toString().toUpperCase())) {
+			assertThatThrownBy(() -> membershipService.select(ana, id))
+				.isInstanceOf(OrganizationNotFoundException.class);
+		}
+		assertThat(membershipService.defaultOrganization(ana)).isEmpty();
 	}
 
 	// ORG-02: organização pessoal no cadastro e para os usuários anteriores

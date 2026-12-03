@@ -11,8 +11,10 @@ import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
 import br.ufba.veridt.identity.internal.dto.UserResponse;
 import br.ufba.veridt.identity.internal.service.RegistrationService;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.PermissionNotRequired;
 
 @RestController
+@PermissionNotRequired
 @RequestMapping("/api/auth/register")
 public class RegistrationController {
 

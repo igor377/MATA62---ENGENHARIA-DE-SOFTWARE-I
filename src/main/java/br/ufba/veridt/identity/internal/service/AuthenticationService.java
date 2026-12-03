@@ -2,6 +2,7 @@ package br.ufba.veridt.identity.internal.service;
 
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -13,6 +14,7 @@ import org.springframework.security.web.authentication.session.SessionAuthentica
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Service;
 
+import br.ufba.veridt.identity.MembershipProvider;
 import br.ufba.veridt.identity.internal.audit.IdentityAuditOperation;
 import br.ufba.veridt.identity.internal.domain.User;
 import br.ufba.veridt.identity.internal.dto.LoginRequest;
@@ -20,6 +22,7 @@ import br.ufba.veridt.identity.internal.exception.EmailNotConfirmedException;
 import br.ufba.veridt.identity.internal.exception.InvalidCredentialsException;
 import br.ufba.veridt.identity.internal.repository.UserRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -35,16 +38,19 @@ public class AuthenticationService {
 	private final SecurityContextRepository contextRepository;
 	private final LogoutHandler logoutHandler;
 	private final UserRepository users;
+	private final ObjectProvider<MembershipProvider> memberships;
 	private final AuditLog auditLog;
 
 	public AuthenticationService(AuthenticationManager authenticationManager,
 			SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository contextRepository,
-			LogoutHandler logoutHandler, UserRepository users, AuditLog auditLog) {
+			LogoutHandler logoutHandler, UserRepository users, ObjectProvider<MembershipProvider> memberships,
+			AuditLog auditLog) {
 		this.authenticationManager = authenticationManager;
 		this.sessionStrategy = sessionStrategy;
 		this.contextRepository = contextRepository;
 		this.logoutHandler = logoutHandler;
 		this.users = users;
+		this.memberships = memberships;
 		this.auditLog = auditLog;
 	}
 
@@ -57,6 +63,7 @@ public class AuthenticationService {
 		context.setAuthentication(authentication);
 		SecurityContextHolder.setContext(context);
 		contextRepository.saveContext(context, request, response);
+		storeActiveOrganization(userId(authentication), request);
 		auditLog.recordSuccess(IdentityAuditOperation.LOGIN, userId(authentication));
 	}
 
@@ -88,6 +95,15 @@ public class AuthenticationService {
 		if (!confirmed) {
 			auditLog.recordFailure(IdentityAuditOperation.LOGIN, userId, EMAIL_NAO_CONFIRMADO);
 			throw new EmailNotConfirmedException();
+		}
+	}
+
+	/** A sessão começa na última organização escolhida pelo usuário ou, se nunca escolheu, na pessoal (ADR-0003). */
+	private void storeActiveOrganization(UUID userId, HttpServletRequest request) {
+		MembershipProvider provider = memberships.getIfAvailable();
+		if (provider != null) {
+			provider.defaultOrganization(userId)
+				.ifPresent(active -> request.getSession().setAttribute(OrganizationContext.SESSION_ATTRIBUTE, active));
 		}
 	}
 

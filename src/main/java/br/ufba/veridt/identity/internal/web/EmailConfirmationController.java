@@ -11,12 +11,14 @@ import br.ufba.veridt.identity.internal.dto.ConfirmEmailRequest;
 import br.ufba.veridt.identity.internal.dto.ResendConfirmationRequest;
 import br.ufba.veridt.identity.internal.service.EmailConfirmationService;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.PermissionNotRequired;
 
 /**
  * A confirmação é um {@code POST} feito pela página do frontend, e não um {@code GET} no link do e-mail: antivírus de
  * e-mail que abrem os links não confirmam a conta sozinhos.
  */
 @RestController
+@PermissionNotRequired
 @RequestMapping("/api/auth/email-confirmation")
 public class EmailConfirmationController {
 

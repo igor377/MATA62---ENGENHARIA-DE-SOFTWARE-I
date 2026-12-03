@@ -5,6 +5,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.hibernate.annotations.DynamicUpdate;
+
+import br.ufba.veridt.shared.tenancy.Role;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -12,8 +15,13 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Participação de um usuário numa organização. Só o papel muda; o banco recusa o resto. */
+/**
+ * Participação de um usuário numa organização. Só o papel e a última seleção mudam; o banco recusa o resto. O
+ * {@code @DynamicUpdate} grava só as colunas alteradas: a verificação de administradores da V9 roda em
+ * {@code UPDATE OF papel}, e não deve disparar quando o usuário apenas troca de organização.
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "membro_organizacao")
 public class Membership {
 
@@ -33,6 +41,10 @@ public class Membership {
 	@Column(name = "entrou_em", nullable = false, updatable = false)
 	private Instant joinedAt;
 
+	/** Última vez que o usuário escolheu esta organização como ativa; nulo se nunca escolheu. */
+	@Column(name = "selecionada_em")
+	private Instant selectedAt;
+
 	protected Membership() {
 	}
 
@@ -42,6 +54,11 @@ public class Membership {
 		this.userId = Objects.requireNonNull(userId);
 		this.role = Objects.requireNonNull(role);
 		this.joinedAt = now.truncatedTo(ChronoUnit.MICROS);
+	}
+
+	/** Marca esta organização como a última usada: é a que fica ativa no próximo login. */
+	public void select(Instant now) {
+		this.selectedAt = now.truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public void changeRole(Role role) {
@@ -66,6 +83,10 @@ public class Membership {
 
 	public Instant getJoinedAt() {
 		return joinedAt;
+	}
+
+	public Instant getSelectedAt() {
+		return selectedAt;
 	}
 
 }
