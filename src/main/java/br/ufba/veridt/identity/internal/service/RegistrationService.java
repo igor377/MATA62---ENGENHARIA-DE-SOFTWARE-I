@@ -2,12 +2,14 @@ package br.ufba.veridt.identity.internal.service;
 
 import java.util.List;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import br.ufba.veridt.identity.UserRegistered;
 import br.ufba.veridt.identity.internal.audit.IdentityAuditOperation;
 import br.ufba.veridt.identity.internal.domain.OabRegistration;
 import br.ufba.veridt.identity.internal.domain.User;
@@ -38,17 +40,19 @@ public class RegistrationService {
 	private final PasswordEncoder passwordEncoder;
 	private final RegistrationConstraintTranslator constraintTranslator;
 	private final EmailConfirmationService emailConfirmation;
+	private final ApplicationEventPublisher events;
 	private final AuditLog auditLog;
 
 	public RegistrationService(UserRepository users, OabRegistrationRepository oabRegistrations, UserMapper mapper,
 			PasswordEncoder passwordEncoder, RegistrationConstraintTranslator constraintTranslator,
-			EmailConfirmationService emailConfirmation, AuditLog auditLog) {
+			EmailConfirmationService emailConfirmation, ApplicationEventPublisher events, AuditLog auditLog) {
 		this.users = users;
 		this.oabRegistrations = oabRegistrations;
 		this.mapper = mapper;
 		this.passwordEncoder = passwordEncoder;
 		this.constraintTranslator = constraintTranslator;
 		this.emailConfirmation = emailConfirmation;
+		this.events = events;
 		this.auditLog = auditLog;
 	}
 
@@ -62,6 +66,8 @@ public class RegistrationService {
 			users.saveAndFlush(user);
 			List<OabRegistration> saved = oabRegistrations
 				.saveAllAndFlush(mapper.toOabRegistrations(requestedOab, user.getId()));
+			// Síncrono: a organização pessoal (ADR-0003) é gravada nesta mesma transação.
+			events.publishEvent(new UserRegistered(user.getId()));
 			emailConfirmation.issue(user);
 			auditLog.recordSuccess(IdentityAuditOperation.CADASTRO, user.getId());
 			return mapper.toResponse(user, saved);

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -164,6 +165,23 @@ class IdentityWebTests {
 		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_BRUNO))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("EMAIL_JA_CADASTRADO"));
+		// O cadastro recusado não deixa organização pessoal para trás.
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao", Integer.class)).isEqualTo(1);
+	}
+
+	@Test
+	void cadastroCriaAOrganizacaoPessoalComOUsuarioComoAdministrador() throws Exception {
+		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_ANA)).andExpect(status().isCreated());
+
+		UUID ana = jdbc.queryForObject("SELECT id FROM usuario WHERE email = 'ana@exemplo.com'", UUID.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE tipo = 'PESSOAL' AND usuario_pessoal_id = ?",
+				Integer.class, ana))
+			.isEqualTo(1);
+		assertThat(jdbc.queryForObject(
+				"SELECT papel FROM membro_organizacao m JOIN organizacao o ON o.id = m.organizacao_id "
+						+ "WHERE o.usuario_pessoal_id = ? AND m.usuario_id = ?",
+				String.class, ana, ana))
+			.isEqualTo("ADMINISTRADOR");
 	}
 
 	@Test
