@@ -1,0 +1,293 @@
+package br.ufba.veridt.organization;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.modulith.test.ApplicationModuleTest;
+import org.springframework.test.context.TestConstructor;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.organization.internal.domain.Membership;
+import br.ufba.veridt.organization.internal.domain.Organization;
+import br.ufba.veridt.organization.internal.domain.OrganizationType;
+import br.ufba.veridt.organization.internal.domain.Role;
+import br.ufba.veridt.organization.internal.repository.MembershipRepository;
+import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
+
+@ApplicationModuleTest
+@TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
+@Import(TestcontainersConfiguration.class)
+class OrganizationModuleTests {
+
+	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
+	private static final String PESSOAL_INVALIDA = "Organização pessoal deve ter só o dono";
+
+	private final OrganizationRepository organizations;
+	private final MembershipRepository memberships;
+	private final JdbcTemplate jdbc;
+	private final TransactionTemplate transaction;
+
+	OrganizationModuleTests(OrganizationRepository organizations, MembershipRepository memberships, JdbcTemplate jdbc,
+			TransactionTemplate transaction) {
+		this.organizations = organizations;
+		this.memberships = memberships;
+		this.jdbc = jdbc;
+		this.transaction = transaction;
+	}
+
+	@Test
+	void escritorioComAdministradorEGravadoELidoPeloRepositorio() {
+		UUID ana = usuario();
+		UUID bruno = usuario();
+		Organization escritorio = Organization.shared(OrganizationType.ESCRITORIO, "Souza Advogados", Instant.now());
+
+		transaction.executeWithoutResult(status -> {
+			organizations.save(escritorio);
+			memberships.save(new Membership(escritorio.getId(), ana, Role.ADMINISTRADOR, Instant.now()));
+			memberships.save(new Membership(escritorio.getId(), bruno, Role.CONSULTA, Instant.now()));
+		});
+
+		assertThat(organizations.findById(escritorio.getId())).get()
+			.satisfies(org -> {
+				assertThat(org.getType()).isEqualTo(OrganizationType.ESCRITORIO);
+				assertThat(org.getName()).isEqualTo("Souza Advogados");
+				assertThat(org.getPersonalUserId()).isNull();
+			});
+		assertThat(memberships.findByUserId(bruno)).singleElement()
+			.satisfies(membro -> assertThat(membro.getRole()).isEqualTo(Role.CONSULTA));
+	}
+
+	@Test
+	void organizacaoPessoalTemSoODonoComoAdministrador() {
+		UUID ana = usuario();
+		Organization pessoal = Organization.personal(ana, Instant.now());
+
+		transaction.executeWithoutResult(status -> {
+			organizations.save(pessoal);
+			memberships.save(new Membership(pessoal.getId(), ana, Role.ADMINISTRADOR, Instant.now()));
+		});
+
+		assertThat(organizations.findByPersonalUserId(ana)).get()
+			.satisfies(org -> assertThat(org.getName()).isNull());
+	}
+
+	@Test
+	void organizacaoSemAdministradorERecusadaNoCommit() {
+		UUID ana = usuario();
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			UUID org = escritorio();
+			membro(org, ana, "REGISTRADOR");
+		})).hasStackTraceContaining(SEM_ADMINISTRADOR);
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> escritorio()))
+			.hasStackTraceContaining(SEM_ADMINISTRADOR);
+	}
+
+	@Test
+	void ultimoAdministradorNaoPodeSerRebaixadoNemRemovido() {
+		UUID ana = usuario();
+		UUID bruno = usuario();
+		UUID org = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, ana, "ADMINISTRADOR");
+			membro(id, bruno, "REGISTRADOR");
+			return id;
+		});
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> jdbc.update(
+				"UPDATE membro_organizacao SET papel = 'CONSULTA' WHERE organizacao_id = ? AND usuario_id = ?", org, ana)))
+			.hasStackTraceContaining(SEM_ADMINISTRADOR);
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> jdbc
+			.update("DELETE FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?", org, ana)))
+			.hasStackTraceContaining(SEM_ADMINISTRADOR);
+
+		// Promover outro antes de rebaixar funciona.
+		transaction.executeWithoutResult(status -> {
+			jdbc.update("UPDATE membro_organizacao SET papel = 'ADMINISTRADOR' WHERE usuario_id = ?", bruno);
+			jdbc.update("UPDATE membro_organizacao SET papel = 'CONSULTA' WHERE usuario_id = ?", ana);
+		});
+	}
+
+	@Test
+	void remocoesConcorrentesDeAdministradoresNaoDeixamAOrganizacaoSemNenhum() throws Exception {
+		UUID ana = usuario();
+		UUID bruno = usuario();
+		UUID org = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, ana, "ADMINISTRADOR");
+			membro(id, bruno, "ADMINISTRADOR");
+			return id;
+		});
+
+		// As duas transações apagam antes de qualquer uma commitar: sem a trava, cada uma veria o outro admin.
+		CyclicBarrier ambasApagaram = new CyclicBarrier(2);
+		List<Future<?>> tarefas = new ArrayList<>();
+		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+			for (UUID usuario : List.of(ana, bruno)) {
+				tarefas.add(executor.submit(() -> transaction.executeWithoutResult(status -> {
+					jdbc.update("DELETE FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?", org,
+							usuario);
+					aguardar(ambasApagaram);
+				})));
+			}
+			int falhas = 0;
+			for (Future<?> tarefa : tarefas) {
+				try {
+					tarefa.get(30, TimeUnit.SECONDS);
+				}
+				catch (java.util.concurrent.ExecutionException e) {
+					assertThat(e.getCause()).hasStackTraceContaining(SEM_ADMINISTRADOR);
+					falhas++;
+				}
+			}
+			assertThat(falhas).isEqualTo(1);
+		}
+		assertThat(jdbc.queryForObject(
+				"SELECT COUNT(*) FROM membro_organizacao WHERE organizacao_id = ? AND papel = 'ADMINISTRADOR'",
+				Integer.class, org))
+			.isEqualTo(1);
+	}
+
+	@Test
+	void organizacaoPessoalRecusaOutroMembroOutroDonoEOutroPapel() {
+		UUID ana = usuario();
+		UUID bruno = usuario();
+		UUID org = transaction.execute(status -> {
+			UUID id = pessoal(ana);
+			membro(id, ana, "ADMINISTRADOR");
+			return id;
+		});
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(org, bruno, "CONSULTA")))
+			.hasStackTraceContaining(PESSOAL_INVALIDA);
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			UUID id = pessoal(bruno);
+			membro(id, ana, "ADMINISTRADOR");
+		})).hasStackTraceContaining(PESSOAL_INVALIDA);
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			UUID outro = usuario();
+			UUID id = pessoal(outro);
+			membro(id, outro, "ADMINISTRADOR");
+			membro(id, ana, "ADMINISTRADOR");
+		})).hasStackTraceContaining(PESSOAL_INVALIDA);
+	}
+
+	@Test
+	void usuarioTemUmaUnicaOrganizacaoPessoal() {
+		UUID ana = usuario();
+		transaction.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR"));
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR")))
+			.hasStackTraceContaining("organizacao_usuario_pessoal_uk");
+	}
+
+	@Test
+	void tipoEDonoDaOrganizacaoEUsuarioDoMembroNaoMudam() {
+		UUID ana = usuario();
+		UUID bruno = usuario();
+		UUID org = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, ana, "ADMINISTRADOR");
+			return id;
+		});
+
+		assertThatThrownBy(() -> jdbc.update("UPDATE organizacao SET tipo = 'INSTITUICAO_PUBLICA' WHERE id = ?", org))
+			.hasStackTraceContaining("Tipo e dono da organização não podem ser alterados");
+		assertThatThrownBy(() -> jdbc.update("UPDATE membro_organizacao SET usuario_id = ? WHERE organizacao_id = ?",
+				bruno, org))
+			.hasStackTraceContaining("Só o papel de um membro pode ser alterado");
+		jdbc.update("UPDATE organizacao SET nome = 'Novo nome' WHERE id = ?", org);
+	}
+
+	@Test
+	void mesmoUsuarioNaoEntraDuasVezesNaMesmaOrganizacao() {
+		UUID ana = usuario();
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			UUID id = escritorio();
+			membro(id, ana, "ADMINISTRADOR");
+			membro(id, ana, "CONSULTA");
+		})).hasStackTraceContaining("membro_organizacao_uk");
+	}
+
+	@Test
+	void papelOuTipoDesconhecidoERecusado() {
+		UUID ana = usuario();
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(escritorio(), ana, "DONO")))
+			.hasStackTraceContaining("membro_organizacao_papel_ck");
+		assertThatThrownBy(() -> jdbc.update(
+				"INSERT INTO organizacao (id, tipo, nome, criado_em) VALUES (?, 'EMPRESA', 'X', now())",
+				UUID.randomUUID()))
+			.hasStackTraceContaining("organizacao_tipo_ck");
+	}
+
+	@Test
+	void apagarUsuarioNaoConfirmadoLevaAOrganizacaoPessoal() {
+		UUID ana = usuario();
+		UUID org = transaction.execute(status -> {
+			UUID id = pessoal(ana);
+			membro(id, ana, "ADMINISTRADOR");
+			return id;
+		});
+
+		transaction.executeWithoutResult(status -> jdbc.update("DELETE FROM usuario WHERE id = ?", ana));
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE id = ?", Integer.class, org)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM membro_organizacao WHERE organizacao_id = ?",
+				Integer.class, org))
+			.isZero();
+	}
+
+	private UUID usuario() {
+		UUID id = UUID.randomUUID();
+		String cpf = String.format("%011d", ThreadLocalRandom.current().nextLong(100_000_000_000L));
+		jdbc.update("INSERT INTO usuario (id, nome_completo, email, senha_hash, cpf, tipo, criado_em) "
+				+ "VALUES (?, 'Teste', ?, 'hash', ?, 'COMUM', now())", id, id + "@exemplo.com", cpf);
+		return id;
+	}
+
+	private UUID escritorio() {
+		UUID id = UUID.randomUUID();
+		jdbc.update("INSERT INTO organizacao (id, tipo, nome, criado_em) VALUES (?, 'ESCRITORIO', 'Escritório', now())",
+				id);
+		return id;
+	}
+
+	private UUID pessoal(UUID dono) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("INSERT INTO organizacao (id, tipo, usuario_pessoal_id, criado_em) VALUES (?, 'PESSOAL', ?, now())",
+				id, dono);
+		return id;
+	}
+
+	private void membro(UUID organizacao, UUID usuario, String papel) {
+		jdbc.update("INSERT INTO membro_organizacao (id, organizacao_id, usuario_id, papel, entrou_em) "
+				+ "VALUES (?, ?, ?, ?, now())", UUID.randomUUID(), organizacao, usuario, papel);
+	}
+
+	private static void aguardar(CyclicBarrier barreira) {
+		try {
+			barreira.await(10, TimeUnit.SECONDS);
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+}
