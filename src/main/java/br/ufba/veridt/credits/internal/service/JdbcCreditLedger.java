@@ -5,6 +5,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -67,7 +68,13 @@ public class JdbcCreditLedger implements CreditLedger {
 				: repository.subtractFromBalance(organizationId, amount, now).orElseThrow(InsufficientCreditsException::new);
 		CreditMovement movement = new CreditMovement(UUID.randomUUID(), organizationId, userId, type, amount, balanceAfter, origin,
 				referenceId, idempotencyKey, now);
-		repository.insertMovement(movement);
+		try {
+			repository.insertMovement(movement);
+		}
+		catch (DuplicateKeyException ex) {
+			// A chave existe, mas a consulta acima não a viu: é de outra organização, que o RLS esconde.
+			throw new IdempotencyKeyConflictException();
+		}
 		return movement;
 	}
 

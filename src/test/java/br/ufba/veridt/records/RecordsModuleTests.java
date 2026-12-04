@@ -15,8 +15,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -28,6 +30,8 @@ import org.springframework.test.context.TestConstructor;
 import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.storage.FileStorage;
 import br.ufba.veridt.storage.InMemoryFileStorage;
 import br.ufba.veridt.storage.StorageKeys;
@@ -60,7 +64,8 @@ class RecordsModuleTests {
 	private UUID organizacao;
 	private UUID ana;
 
-	RecordsModuleTests(RecordWriter writer, FileStorage storage, JdbcTemplate jdbc) {
+	RecordsModuleTests(RecordWriter writer, FileStorage storage,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.writer = writer;
 		this.storage = storage;
 		this.jdbc = jdbc;
@@ -70,6 +75,13 @@ class RecordsModuleTests {
 	void preparar() {
 		organizacao = UUID.randomUUID();
 		ana = UUID.randomUUID();
+		// Como numa requisição: as transações abertas pelo RecordWriter definem a organização no banco (RLS).
+		OrganizationContext.set(new OrganizationContext(organizacao, Role.ADMINISTRADOR));
+	}
+
+	@AfterEach
+	void limparOrganizacao() {
+		OrganizationContext.clear();
 	}
 
 	@Test
@@ -160,7 +172,7 @@ class RecordsModuleTests {
 	}
 
 	@Test
-	void registroAntigoSemOrganizacaoAceitaAChaveAntiga() {
+	void registroAntigoSemOrganizacaoFicaInvisivelAteAMigracao() {
 		UUID antigo = UUID.randomUUID();
 		jdbc.update("""
 				INSERT INTO registro (id, usuario_id, titulo, url, responsavel_nome, status, iniciado_em)
@@ -168,10 +180,10 @@ class RecordsModuleTests {
 				""", antigo, ana, SITE);
 		StoredFile chaveAntiga = gravar("registros/" + antigo + "/parte-0001.png");
 
-		RecordFileRef anexo = writer.attach(antigo,
-				new NewRecordFile(RecordFileKind.IMAGEM, chaveAntiga, "image/png", SITE, Instant.now()));
-
-		assertThat(anexo.position()).isOne();
+		// O RLS não mostra linhas sem organização: migrar_recursos_para_organizacoes() as leva para a pessoal (V12).
+		assertThatThrownBy(() -> writer.attach(antigo,
+				new NewRecordFile(RecordFileKind.IMAGEM, chaveAntiga, "image/png", SITE, Instant.now())))
+			.isInstanceOf(RecordNotFoundException.class);
 	}
 
 	@Test
@@ -236,7 +248,8 @@ class RecordsModuleTests {
 			for (NewRecordFile arquivo : arquivos) {
 				tarefas.add(executor.submit(() -> {
 					largada.await();
-					return writer.attach(registro.id(), arquivo);
+					return OrganizationContext.callAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+							() -> writer.attach(registro.id(), arquivo));
 				}));
 			}
 			largada.countDown();

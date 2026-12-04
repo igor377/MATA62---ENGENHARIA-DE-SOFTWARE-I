@@ -124,9 +124,10 @@ class IdentityAuditTests {
 				new Linha(null, "REDEFINICAO_SENHA", "FALHA", "TOKEN_INVALIDO"));
 	}
 
+	/** Só as operações de identidade: o cadastro também audita a organização pessoal criada (ORG-02). */
 	private List<Linha> linhas() {
 		return jdbc.query("SELECT usuario_id, operacao, resultado, detalhe FROM auditoria WHERE ocorrido_em >= ? "
-				+ "ORDER BY ocorrido_em", (rs, i) -> new Linha(rs.getObject("usuario_id", UUID.class),
+				+ "AND operacao <> 'ORGANIZACAO_PESSOAL_CRIADA' ORDER BY ocorrido_em", (rs, i) -> new Linha(rs.getObject("usuario_id", UUID.class),
 						rs.getString("operacao"), rs.getString("resultado"), rs.getString("detalhe")),
 				inicio);
 	}

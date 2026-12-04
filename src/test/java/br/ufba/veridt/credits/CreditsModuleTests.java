@@ -16,8 +16,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +31,8 @@ import org.springframework.test.context.TestConstructor;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.Role;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 import br.ufba.veridt.credits.internal.domain.PurchaseStatus;
 import br.ufba.veridt.credits.internal.dto.CreditPackageResponse;
@@ -65,7 +69,8 @@ class CreditsModuleTests {
 	private OffsetDateTime inicio;
 
 	CreditsModuleTests(CreditLedger ledger, PackageService packages, PurchaseService purchases,
-			PaymentConfirmationService confirmation, JdbcTemplate jdbc, EmailRecorder emails,
+			PaymentConfirmationService confirmation, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc,
+			EmailRecorder emails,
 			ObjectProvider<PaymentSimulationController> simulation) {
 		this.ledger = ledger;
 		this.packages = packages;
@@ -87,6 +92,13 @@ class CreditsModuleTests {
 		ana = UUID.randomUUID();
 		bruno = UUID.randomUUID();
 		inicio = OffsetDateTime.now(ZoneOffset.UTC);
+		// Como numa requisição: as transações abertas pelos serviços definem a organização no banco (RLS).
+		OrganizationContext.set(new OrganizationContext(organizacao, Role.ADMINISTRADOR));
+	}
+
+	@AfterEach
+	void limparOrganizacao() {
+		OrganizationContext.clear();
 	}
 
 	// CRE-01: pacotes
@@ -141,7 +153,8 @@ class CreditsModuleTests {
 				resultados.add(pool.submit(() -> {
 					largada.await();
 					try {
-						ledger.debit(organizacao, membro, 1, CreditOrigin.CAPTURA, null, chave());
+						OrganizationContext.runAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+								() -> ledger.debit(organizacao, membro, 1, CreditOrigin.CAPTURA, null, chave()));
 						return true;
 					}
 					catch (InsufficientCreditsException ex) {
@@ -184,8 +197,14 @@ class CreditsModuleTests {
 		String chave = chave();
 		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave);
 
-		assertThatThrownBy(() -> ledger.credit(UUID.randomUUID(), ana, 10, CreditOrigin.COMPRA, null, chave))
+		// Na outra organização o RLS esconde a movimentação: o conflito vem da unicidade da chave.
+		UUID outra = UUID.randomUUID();
+		assertThatThrownBy(() -> OrganizationContext.runAs(new OrganizationContext(outra, Role.ADMINISTRADOR),
+				() -> ledger.credit(outra, ana, 10, CreditOrigin.COMPRA, null, chave)))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM saldo_organizacao WHERE organizacao_id = ?", Integer.class,
+				outra))
+			.isZero();
 		assertThatThrownBy(() -> ledger.credit(organizacao, bruno, 10, CreditOrigin.COMPRA, null, chave))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
 		assertThat(ledger.balance(organizacao)).isEqualTo(10);
@@ -303,8 +322,10 @@ class CreditsModuleTests {
 		String chave = chave();
 		purchases.create(organizacao, ana, chave, CreditsTestData.compra("BASICO", PaymentMethod.PIX));
 
-		assertThatThrownBy(() -> purchases.create(UUID.randomUUID(), ana, chave,
-				CreditsTestData.compra("BASICO", PaymentMethod.PIX)))
+		// Na outra organização o RLS esconde o primeiro pedido: o conflito vem da unicidade da chave.
+		UUID outra = UUID.randomUUID();
+		assertThatThrownBy(() -> OrganizationContext.runAs(new OrganizationContext(outra, Role.ADMINISTRADOR),
+				() -> purchases.create(outra, ana, chave, CreditsTestData.compra("BASICO", PaymentMethod.PIX))))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pedido_credito", Integer.class)).isOne();
 	}

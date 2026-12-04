@@ -26,6 +26,7 @@ import java.util.zip.ZipInputStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -40,6 +41,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.storage.FileStorage;
@@ -110,7 +112,7 @@ class RecordsWebTests {
 
 	private final TenancyTestData.OrganizacoesDeTeste organizacoes;
 
-	RecordsWebTests(MockMvc mvc, RecordWriter writer, TamperableFileStorage storage, JdbcTemplate jdbc,
+	RecordsWebTests(MockMvc mvc, RecordWriter writer, TamperableFileStorage storage, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc,
 			JsonMapper json, TenancyTestData.OrganizacoesDeTeste organizacoes) {
 		this.organizacoes = organizacoes;
 		this.mvc = mvc;
@@ -158,7 +160,7 @@ class RecordsWebTests {
 		RecordRef cem = iniciar(ana, "Desconto de 100% hoje", SITE);
 		iniciar(ana, "Desconto de 1000 reais", SITE);
 		RecordRef pelaUrl = iniciar(ana, "Outro", "https://loja.exemplo.com/oferta_especial");
-		writer.complete(cem.id());
+		naOrganizacaoDe(cem, () -> writer.complete(cem.id()));
 
 		mvc.perform(get("/api/records").param("status", "CONCLUIDO").with(logado(ana)))
 			.andExpect(jsonPath("$.totalElements").value(1))
@@ -201,7 +203,7 @@ class RecordsWebTests {
 		organizacoes.definir(bruno, escritorio, Role.CONSULTA);
 		RecordRef daAna = iniciar(ana, "Da Ana", SITE);
 		anexar(daAna, RecordFileKind.IMAGEM, "image/png");
-		writer.complete(daAna.id());
+		naOrganizacaoDe(daAna, () -> writer.complete(daAna.id()));
 
 		mvc.perform(get("/api/records").with(logado(bruno)))
 			.andExpect(status().isOk())
@@ -215,7 +217,7 @@ class RecordsWebTests {
 	@Test
 	void registroDeOutraOrganizacaoOuIdInvalidoRespondeNaoEncontrado() throws Exception {
 		RecordRef doBruno = iniciar(bruno, "Do Bruno", SITE);
-		writer.complete(doBruno.id());
+		naOrganizacaoDe(doBruno, () -> writer.complete(doBruno.id()));
 
 		for (String caminho : new String[] { "/api/records/" + doBruno.id(), "/api/records/" + doBruno.id() + "/export",
 				"/api/records/nao-e-uuid", "/api/records/" + UUID.randomUUID() }) {
@@ -230,7 +232,7 @@ class RecordsWebTests {
 		RecordRef registro = iniciar(ana, "Para exportar", SITE);
 		StoredFile imagem = anexar(registro, RecordFileKind.IMAGEM, "image/png");
 		StoredFile video = anexar(registro, RecordFileKind.VIDEO, "video/webm");
-		writer.complete(registro.id());
+		naOrganizacaoDe(registro, () -> writer.complete(registro.id()));
 
 		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isOk())
@@ -258,7 +260,7 @@ class RecordsWebTests {
 	void registroInterrompidoExportaAsPartesSalvas() throws Exception {
 		RecordRef registro = iniciar(ana, "Interrompido", SITE);
 		anexar(registro, RecordFileKind.VIDEO, "video/webm");
-		writer.interrupt(registro.id());
+		naOrganizacaoDe(registro, () -> writer.interrupt(registro.id()));
 
 		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isOk())
@@ -283,7 +285,7 @@ class RecordsWebTests {
 		RecordRef registro = iniciar(ana, "Adulterado", SITE);
 		anexar(registro, RecordFileKind.IMAGEM, "image/png");
 		StoredFile segundo = anexar(registro, RecordFileKind.IMAGEM, "image/png");
-		writer.complete(registro.id());
+		naOrganizacaoDe(registro, () -> writer.complete(registro.id()));
 		storage.adulterar(segundo.key());
 
 		mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
@@ -301,14 +303,23 @@ class RecordsWebTests {
 	/** Registro feito pelo membro na organização ativa dele. */
 	private RecordRef iniciar(UUID membro, String titulo, String url) {
 		UUID organizacao = organizacoes.defaultOrganization(membro).orElseThrow().organizationId();
-		return writer.start(organizacao, membro, new NewRecord(titulo, url, "Ana Souza"));
+		return OrganizationContext.callAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+				() -> writer.start(organizacao, membro, new NewRecord(titulo, url, "Ana Souza")));
+	}
+
+	/** Fora de uma requisição, o RecordWriter só enxerga o registro com a organização dele definida (RLS). */
+	private void naOrganizacaoDe(RecordRef registro, Runnable tarefa) {
+		UUID organizacao = jdbc.queryForObject("SELECT organizacao_id FROM registro WHERE id = ?", UUID.class,
+				registro.id());
+		OrganizationContext.runAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR), tarefa);
 	}
 
 	private StoredFile anexar(RecordRef registro, RecordFileKind tipo, String tipoConteudo) {
 		String chave = registro.storagePrefix() + UUID.randomUUID() + ".bin";
 		StoredFile gravado = storage.store(chave,
 				new ByteArrayInputStream(("conteúdo " + chave).getBytes(StandardCharsets.UTF_8)));
-		writer.attach(registro.id(), new NewRecordFile(tipo, gravado, tipoConteudo, SITE, Instant.now()));
+		naOrganizacaoDe(registro,
+				() -> writer.attach(registro.id(), new NewRecordFile(tipo, gravado, tipoConteudo, SITE, Instant.now())));
 		return gravado;
 	}
 

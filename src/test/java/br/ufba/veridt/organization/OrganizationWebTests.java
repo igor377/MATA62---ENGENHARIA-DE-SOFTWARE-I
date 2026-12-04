@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -48,7 +49,7 @@ class OrganizationWebTests {
 	private final JsonMapper json;
 	private final JdbcTemplate jdbc;
 
-	OrganizationWebTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc) {
+	OrganizationWebTests(MockMvc mvc, JsonMapper json, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.mvc = mvc;
 		this.json = json;
 		this.jdbc = jdbc;
