@@ -23,6 +23,11 @@ public class Purchase {
 	@Id
 	private UUID id;
 
+	/** Dona do pedido (TEN-03). Anulável no banco só por compatibilidade com a versão anterior (ADR-0006). */
+	@Column(name = "organizacao_id")
+	private UUID organizationId;
+
+	/** Membro que fez o pedido. */
 	@Column(name = "usuario_id", nullable = false)
 	private UUID userId;
 
@@ -82,9 +87,10 @@ public class Purchase {
 	protected Purchase() {
 	}
 
-	public Purchase(UUID userId, String idempotencyKey, CreditPackage creditPackage, PaymentMethod method,
-			BillingInfo billing, Instant now) {
+	public Purchase(UUID organizationId, UUID userId, String idempotencyKey, CreditPackage creditPackage,
+			PaymentMethod method, BillingInfo billing, Instant now) {
 		this.id = UUID.randomUUID();
+		this.organizationId = organizationId;
 		this.userId = userId;
 		this.idempotencyKey = idempotencyKey;
 		this.packageId = creditPackage.getId();
@@ -130,6 +136,10 @@ public class Purchase {
 
 	public UUID getId() {
 		return id;
+	}
+
+	public UUID getOrganizationId() {
+		return organizationId;
 	}
 
 	public UUID getUserId() {

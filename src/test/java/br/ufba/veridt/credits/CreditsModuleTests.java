@@ -59,7 +59,9 @@ class CreditsModuleTests {
 	private final EmailRecorder emails;
 	private final ObjectProvider<PaymentSimulationController> simulation;
 
+	private UUID organizacao;
 	private UUID ana;
+	private UUID bruno;
 	private OffsetDateTime inicio;
 
 	CreditsModuleTests(CreditLedger ledger, PackageService packages, PurchaseService purchases,
@@ -79,9 +81,11 @@ class CreditsModuleTests {
 		emails.clear();
 		jdbc.update("DELETE FROM event_publication");
 		jdbc.update("DELETE FROM pedido_credito");
-		jdbc.update("DELETE FROM saldo_credito");
-		// As movimentações não podem ser apagadas: cada teste usa um usuário novo.
+		jdbc.update("DELETE FROM saldo_organizacao");
+		// As movimentações não podem ser apagadas: cada teste usa uma organização e membros novos.
+		organizacao = UUID.randomUUID();
 		ana = UUID.randomUUID();
+		bruno = UUID.randomUUID();
 		inicio = OffsetDateTime.now(ZoneOffset.UTC);
 	}
 
@@ -102,41 +106,42 @@ class CreditsModuleTests {
 
 	@Test
 	void saldoComecaEmZeroEAcompanhaCreditosEDebitos() {
-		assertThat(ledger.balance(ana)).isZero();
+		assertThat(ledger.balance(organizacao)).isZero();
 
-		ledger.credit(ana, 10, CreditOrigin.COMPRA, null, chave());
-		CreditMovement debito = ledger.debit(ana, 3, CreditOrigin.CAPTURA, null, chave());
+		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave());
+		CreditMovement debito = ledger.debit(organizacao, ana, 3, CreditOrigin.CAPTURA, null, chave());
 
 		assertThat(debito.balanceAfter()).isEqualTo(7);
-		assertThat(ledger.balance(ana)).isEqualTo(7);
+		assertThat(ledger.balance(organizacao)).isEqualTo(7);
 	}
 
 	@Test
 	void debitoSemSaldoSuficienteERecusadoSemAlterarNada() {
-		ledger.credit(ana, 2, CreditOrigin.COMPRA, null, chave());
+		ledger.credit(organizacao, ana, 2, CreditOrigin.COMPRA, null, chave());
 
-		assertThatThrownBy(() -> ledger.debit(ana, 3, CreditOrigin.CAPTURA, null, chave()))
+		assertThatThrownBy(() -> ledger.debit(organizacao, ana, 3, CreditOrigin.CAPTURA, null, chave()))
 			.isInstanceOf(InsufficientCreditsException.class);
-		assertThatThrownBy(() -> ledger.debit(UUID.randomUUID(), 1, CreditOrigin.CAPTURA, null, chave()))
+		assertThatThrownBy(() -> ledger.debit(UUID.randomUUID(), ana, 1, CreditOrigin.CAPTURA, null, chave()))
 			.isInstanceOf(InsufficientCreditsException.class);
 
-		assertThat(ledger.balance(ana)).isEqualTo(2);
-		assertThat(movimentacoes(ana)).isEqualTo(1);
+		assertThat(ledger.balance(organizacao)).isEqualTo(2);
+		assertThat(movimentacoes(organizacao)).isEqualTo(1);
 	}
 
 	@Test
-	void debitosSimultaneosNuncaDeixamOSaldoNegativo() throws Exception {
-		ledger.credit(ana, 5, CreditOrigin.COMPRA, null, chave());
+	void debitosSimultaneosDeMembrosDiferentesNuncaDeixamOSaldoNegativo() throws Exception {
+		ledger.credit(organizacao, ana, 5, CreditOrigin.COMPRA, null, chave());
 		int tentativas = 20;
 		CountDownLatch largada = new CountDownLatch(1);
 		List<Future<Boolean>> resultados = new ArrayList<>();
 		ExecutorService pool = Executors.newFixedThreadPool(tentativas);
 		try {
 			for (int i = 0; i < tentativas; i++) {
+				UUID membro = i % 2 == 0 ? ana : bruno;
 				resultados.add(pool.submit(() -> {
 					largada.await();
 					try {
-						ledger.debit(ana, 1, CreditOrigin.CAPTURA, null, chave());
+						ledger.debit(organizacao, membro, 1, CreditOrigin.CAPTURA, null, chave());
 						return true;
 					}
 					catch (InsufficientCreditsException ex) {
@@ -151,8 +156,8 @@ class CreditsModuleTests {
 			}
 
 			assertThat(sucessos).isEqualTo(5);
-			assertThat(ledger.balance(ana)).isZero();
-			assertThat(somaDasMovimentacoes(ana)).isEqualTo(ledger.balance(ana));
+			assertThat(ledger.balance(organizacao)).isZero();
+			assertThat(somaDasMovimentacoes(organizacao)).isEqualTo(ledger.balance(organizacao));
 		}
 		finally {
 			pool.shutdownNow();
@@ -160,44 +165,72 @@ class CreditsModuleTests {
 	}
 
 	@Test
+	void saldoECompartilhadoEAMovimentacaoGuardaOMembro() {
+		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave());
+
+		CreditMovement debito = ledger.debit(organizacao, bruno, 4, CreditOrigin.CAPTURA, null, chave());
+
+		assertThat(debito.organizationId()).isEqualTo(organizacao);
+		assertThat(debito.userId()).isEqualTo(bruno);
+		assertThat(ledger.balance(organizacao)).isEqualTo(6);
+		assertThat(ledger.balance(UUID.randomUUID())).isZero();
+		assertThat(jdbc.queryForList("SELECT usuario_id FROM movimentacao_credito WHERE organizacao_id = ? ORDER BY criado_em",
+				UUID.class, organizacao))
+			.containsExactly(ana, bruno);
+	}
+
+	@Test
+	void chaveDeOutraOrganizacaoOuMembroGeraConflito() {
+		String chave = chave();
+		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave);
+
+		assertThatThrownBy(() -> ledger.credit(UUID.randomUUID(), ana, 10, CreditOrigin.COMPRA, null, chave))
+			.isInstanceOf(IdempotencyKeyConflictException.class);
+		assertThatThrownBy(() -> ledger.credit(organizacao, bruno, 10, CreditOrigin.COMPRA, null, chave))
+			.isInstanceOf(IdempotencyKeyConflictException.class);
+		assertThat(ledger.balance(organizacao)).isEqualTo(10);
+	}
+
+	@Test
 	void repetirAChaveNaoDuplicaAMovimentacao() {
 		String chave = chave();
 
-		CreditMovement primeira = ledger.credit(ana, 10, CreditOrigin.COMPRA, null, chave);
-		CreditMovement segunda = ledger.credit(ana, 10, CreditOrigin.COMPRA, null, chave);
+		CreditMovement primeira = ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave);
+		CreditMovement segunda = ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave);
 
 		assertThat(segunda).isEqualTo(primeira);
-		assertThat(ledger.balance(ana)).isEqualTo(10);
-		assertThat(movimentacoes(ana)).isEqualTo(1);
+		assertThat(ledger.balance(organizacao)).isEqualTo(10);
+		assertThat(movimentacoes(organizacao)).isEqualTo(1);
 	}
 
 	@Test
 	void chaveReusadaEmOutraOperacaoGeraConflito() {
 		String chave = chave();
-		ledger.credit(ana, 10, CreditOrigin.COMPRA, null, chave);
+		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave);
 
-		assertThatThrownBy(() -> ledger.credit(ana, 11, CreditOrigin.COMPRA, null, chave))
+		assertThatThrownBy(() -> ledger.credit(organizacao, ana, 11, CreditOrigin.COMPRA, null, chave))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
-		assertThatThrownBy(() -> ledger.debit(ana, 10, CreditOrigin.COMPRA, null, chave))
+		assertThatThrownBy(() -> ledger.debit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
-		assertThat(ledger.balance(ana)).isEqualTo(10);
+		assertThat(ledger.balance(organizacao)).isEqualTo(10);
 	}
 
 	@Test
 	void movimentacoesSaoSomenteDeInsercao() {
-		ledger.credit(ana, 10, CreditOrigin.COMPRA, null, chave());
+		ledger.credit(organizacao, ana, 10, CreditOrigin.COMPRA, null, chave());
 
-		assertThatThrownBy(() -> jdbc.update("UPDATE movimentacao_credito SET quantidade = 99 WHERE usuario_id = ?", ana))
+		assertThatThrownBy(() -> jdbc.update("UPDATE movimentacao_credito SET quantidade = 99 WHERE organizacao_id = ?", organizacao))
 			.isInstanceOf(DataAccessException.class);
-		assertThatThrownBy(() -> jdbc.update("DELETE FROM movimentacao_credito WHERE usuario_id = ?", ana))
+		assertThatThrownBy(() -> jdbc.update("DELETE FROM movimentacao_credito WHERE organizacao_id = ?", organizacao))
 			.isInstanceOf(DataAccessException.class);
 	}
 
 	@Test
 	void saldoNuncaFicaNegativoNemDiretoNoBanco() {
-		ledger.credit(ana, 1, CreditOrigin.COMPRA, null, chave());
+		ledger.credit(organizacao, ana, 1, CreditOrigin.COMPRA, null, chave());
 
-		assertThatThrownBy(() -> jdbc.update("UPDATE saldo_credito SET saldo = -1 WHERE usuario_id = ?", ana))
+		assertThatThrownBy(() -> jdbc.update("UPDATE saldo_organizacao SET saldo = -1 WHERE organizacao_id = ?",
+				organizacao))
 			.isInstanceOf(DataAccessException.class);
 	}
 
@@ -205,7 +238,7 @@ class CreditsModuleTests {
 
 	@Test
 	void pedidoUsaOValorDoPacoteEGuardaUmaCopia() {
-		PurchaseResult resultado = purchases.create(ana, chave(), CreditsTestData.compra("MEDIO", PaymentMethod.PIX));
+		PurchaseResult resultado = purchases.create(organizacao, ana, chave(), CreditsTestData.compra("MEDIO", PaymentMethod.PIX));
 
 		PaymentResponse pedido = resultado.payment();
 		assertThat(resultado.created()).isTrue();
@@ -217,7 +250,7 @@ class CreditsModuleTests {
 
 		jdbc.update("UPDATE pacote_credito SET valor_por_credito = 9.99, creditos = 1 WHERE codigo = 'MEDIO'");
 		try {
-			PaymentResponse depois = purchases.find(ana, pedido.id());
+			PaymentResponse depois = purchases.find(organizacao, pedido.id());
 			assertThat(depois.amount()).isEqualByComparingTo("225.00");
 			assertThat(depois.credits()).isEqualTo(50);
 		}
@@ -228,7 +261,7 @@ class CreditsModuleTests {
 
 	@Test
 	void pedidoGuardaOFaturamentoNormalizado() {
-		PaymentResponse pedido = purchases.create(ana, chave(), CreditsTestData.compra("BASICO", PaymentMethod.MERCADO_PAGO))
+		PaymentResponse pedido = purchases.create(organizacao, ana, chave(), CreditsTestData.compra("BASICO", PaymentMethod.MERCADO_PAGO))
 			.payment();
 
 		var linha = jdbc.queryForMap("SELECT fat_email, fat_cpf, fat_telefone, fat_cep, fat_uf FROM pedido_credito WHERE id = ?",
@@ -245,8 +278,8 @@ class CreditsModuleTests {
 	void mesmaChaveDevolveOMesmoPedido() {
 		String chave = chave();
 
-		PurchaseResult primeiro = purchases.create(ana, chave, CreditsTestData.compra("BASICO", PaymentMethod.PIX));
-		PurchaseResult segundo = purchases.create(ana, chave, CreditsTestData.compra("PREMIUM", PaymentMethod.PIX));
+		PurchaseResult primeiro = purchases.create(organizacao, ana, chave, CreditsTestData.compra("BASICO", PaymentMethod.PIX));
+		PurchaseResult segundo = purchases.create(organizacao, ana, chave, CreditsTestData.compra("PREMIUM", PaymentMethod.PIX));
 
 		assertThat(segundo.created()).isFalse();
 		assertThat(segundo.payment().id()).isEqualTo(primeiro.payment().id());
@@ -254,20 +287,43 @@ class CreditsModuleTests {
 	}
 
 	@Test
+	void membrosDaOrganizacaoVeemOsMesmosPedidos() {
+		PaymentResponse daAna = novoPedido("BASICO");
+		PaymentResponse doBruno = purchases.create(organizacao, bruno, chave(),
+				CreditsTestData.compra("MEDIO", PaymentMethod.PIX)).payment();
+
+		assertThat(purchases.list(organizacao, 0, 20).items()).extracting(PaymentResponse::id)
+			.containsExactlyInAnyOrder(daAna.id(), doBruno.id());
+		assertThat(jdbc.queryForObject("SELECT usuario_id FROM pedido_credito WHERE id = ?", UUID.class, doBruno.id()))
+			.isEqualTo(bruno);
+	}
+
+	@Test
+	void mesmaChaveEmOutraOrganizacaoGeraConflito() {
+		String chave = chave();
+		purchases.create(organizacao, ana, chave, CreditsTestData.compra("BASICO", PaymentMethod.PIX));
+
+		assertThatThrownBy(() -> purchases.create(UUID.randomUUID(), ana, chave,
+				CreditsTestData.compra("BASICO", PaymentMethod.PIX)))
+			.isInstanceOf(IdempotencyKeyConflictException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pedido_credito", Integer.class)).isOne();
+	}
+
+	@Test
 	void pacoteInexistenteERecusado() {
-		assertThatThrownBy(() -> purchases.create(ana, chave(), CreditsTestData.compra("DIAMANTE", PaymentMethod.PIX)))
+		assertThatThrownBy(() -> purchases.create(organizacao, ana, chave(), CreditsTestData.compra("DIAMANTE", PaymentMethod.PIX)))
 			.isInstanceOf(PackageUnavailableException.class);
 	}
 
 	@Test
-	void pedidoDeOutroUsuarioNaoEEncontrado() {
-		PaymentResponse pedido = purchases.create(ana, chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX))
+	void pedidoDeOutraOrganizacaoNaoEEncontrado() {
+		PaymentResponse pedido = purchases.create(organizacao, ana, chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX))
 			.payment();
 
 		assertThatThrownBy(() -> purchases.find(UUID.randomUUID(), pedido.id()))
 			.isInstanceOf(PurchaseNotFoundException.class);
 		assertThat(purchases.list(UUID.randomUUID(), 0, 20).items()).isEmpty();
-		assertThat(purchases.list(ana, 0, 20).items()).extracting(PaymentResponse::id).containsExactly(pedido.id());
+		assertThat(purchases.list(organizacao, 0, 20).items()).extracting(PaymentResponse::id).containsExactly(pedido.id());
 	}
 
 	// Confirmação de pagamento
@@ -280,7 +336,7 @@ class CreditsModuleTests {
 
 		assertThat(aprovado.status()).isEqualTo(PurchaseStatus.APROVADO);
 		assertThat(aprovado.decidedAt()).isNotNull();
-		assertThat(ledger.balance(ana)).isEqualTo(50);
+		assertThat(ledger.balance(organizacao)).isEqualTo(50);
 		assertThat(emails.received()).singleElement().satisfies(email -> {
 			assertThat(email.recipient()).isEqualTo("ana@exemplo.com");
 			assertThat(email.type()).isEqualTo(EmailType.COMPRA_CONFIRMADA);
@@ -300,8 +356,8 @@ class CreditsModuleTests {
 		PaymentResponse depoisDeRecusar = confirmation.confirm(pedido.id(), false);
 
 		assertThat(depoisDeRecusar.status()).isEqualTo(PurchaseStatus.APROVADO);
-		assertThat(ledger.balance(ana)).isEqualTo(10);
-		assertThat(movimentacoes(ana)).isEqualTo(1);
+		assertThat(ledger.balance(organizacao)).isEqualTo(10);
+		assertThat(movimentacoes(organizacao)).isEqualTo(1);
 		assertThat(emails.received()).hasSize(1);
 	}
 
@@ -313,8 +369,8 @@ class CreditsModuleTests {
 		confirmation.confirm(pedido.id(), true);
 
 		assertThat(recusado.status()).isEqualTo(PurchaseStatus.RECUSADO);
-		assertThat(purchases.find(ana, pedido.id()).status()).isEqualTo(PurchaseStatus.RECUSADO);
-		assertThat(ledger.balance(ana)).isZero();
+		assertThat(purchases.find(organizacao, pedido.id()).status()).isEqualTo(PurchaseStatus.RECUSADO);
+		assertThat(ledger.balance(organizacao)).isZero();
 		assertThat(emails.received()).isEmpty();
 	}
 
@@ -322,13 +378,13 @@ class CreditsModuleTests {
 	void erroNoMeioDaConfirmacaoNaoDeixaEstadoParcial() {
 		PaymentResponse pedido = novoPedido("BASICO");
 		// Ocupa a chave do crédito deste pedido com outra quantidade: o crédito falha depois de o pedido ser aprovado.
-		ledger.credit(ana, 1, CreditOrigin.COMPRA, pedido.id(), "pedido:" + pedido.id());
+		ledger.credit(organizacao, ana, 1, CreditOrigin.COMPRA, pedido.id(), "pedido:" + pedido.id());
 
 		assertThatThrownBy(() -> confirmation.confirm(pedido.id(), true))
 			.isInstanceOf(IdempotencyKeyConflictException.class);
 
-		assertThat(purchases.find(ana, pedido.id()).status()).isEqualTo(PurchaseStatus.PENDENTE);
-		assertThat(ledger.balance(ana)).isEqualTo(1);
+		assertThat(purchases.find(organizacao, pedido.id()).status()).isEqualTo(PurchaseStatus.PENDENTE);
+		assertThat(ledger.balance(organizacao)).isEqualTo(1);
 		assertThat(emails.received()).isEmpty();
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_publication", Integer.class)).isZero();
 		assertThat(auditoria("PAGAMENTO_APROVADO", "SUCESSO")).isZero();
@@ -343,16 +399,16 @@ class CreditsModuleTests {
 	}
 
 	@Test
-	void simulacaoSoParaODonoEDesligadaPorPadrao() {
+	void simulacaoSoNaOrganizacaoDonaEDesligadaPorPadrao() {
 		PaymentResponse pedido = novoPedido("BASICO");
 
 		assertThat(simulation.getIfAvailable()).isNull();
 		assertThatThrownBy(() -> confirmation.simulate(UUID.randomUUID(), pedido.id(), true))
 			.isInstanceOf(PurchaseNotFoundException.class);
-		assertThat(ledger.balance(ana)).isZero();
+		assertThat(ledger.balance(organizacao)).isZero();
 
-		confirmation.simulate(ana, pedido.id(), true);
-		assertThat(ledger.balance(ana)).isEqualTo(10);
+		confirmation.simulate(organizacao, pedido.id(), true);
+		assertThat(ledger.balance(organizacao)).isEqualTo(10);
 	}
 
 	// CRE-08: auditoria
@@ -377,23 +433,23 @@ class CreditsModuleTests {
 	}
 
 	private PaymentResponse novoPedido(String pacote) {
-		return purchases.create(ana, chave(), CreditsTestData.compra(pacote, PaymentMethod.PIX)).payment();
+		return purchases.create(organizacao, ana, chave(), CreditsTestData.compra(pacote, PaymentMethod.PIX)).payment();
 	}
 
 	private static String chave() {
 		return CreditsTestData.chave();
 	}
 
-	private int movimentacoes(UUID usuario) {
-		return jdbc.queryForObject("SELECT COUNT(*) FROM movimentacao_credito WHERE usuario_id = ?", Integer.class,
-				usuario);
+	private int movimentacoes(UUID organizacao) {
+		return jdbc.queryForObject("SELECT COUNT(*) FROM movimentacao_credito WHERE organizacao_id = ?", Integer.class,
+				organizacao);
 	}
 
-	private int somaDasMovimentacoes(UUID usuario) {
+	private int somaDasMovimentacoes(UUID organizacao) {
 		return jdbc.queryForObject("""
 				SELECT COALESCE(SUM(CASE WHEN tipo = 'CREDITO' THEN quantidade ELSE -quantidade END), 0)
-				FROM movimentacao_credito WHERE usuario_id = ?
-				""", Integer.class, usuario);
+				FROM movimentacao_credito WHERE organizacao_id = ?
+				""", Integer.class, organizacao);
 	}
 
 	private int auditoria(String operacao, String resultado) {

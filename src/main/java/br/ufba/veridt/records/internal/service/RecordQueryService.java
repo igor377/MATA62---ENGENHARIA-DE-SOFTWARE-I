@@ -22,7 +22,10 @@ import br.ufba.veridt.records.internal.repository.ContentRecordFileRepository;
 import br.ufba.veridt.records.internal.repository.ContentRecordRepository;
 import jakarta.persistence.criteria.Predicate;
 
-/** Listagem e detalhes (REQ 12 e 13). Sempre filtrado pelo dono: registro alheio é "não encontrado". */
+/**
+ * Listagem e detalhes (REQ 12 e 13). Sempre filtrado pela organização ativa (TEN-04): registro de outra organização é
+ * "não encontrado".
+ */
 @Service
 public class RecordQueryService {
 
@@ -44,10 +47,10 @@ public class RecordQueryService {
 	 * @param from só registros iniciados a partir deste instante
 	 */
 	@Transactional(readOnly = true)
-	public RecordPageResponse list(UUID userId, int page, int size, RecordStatus status, String query, Instant from) {
+	public RecordPageResponse list(UUID organizationId, int page, int size, RecordStatus status, String query, Instant from) {
 		Specification<ContentRecord> filter = (root, criteria, builder) -> {
 			List<Predicate> predicates = new ArrayList<>();
-			predicates.add(builder.equal(root.get("userId"), userId));
+			predicates.add(builder.equal(root.get("organizationId"), organizationId));
 			if (status != null) {
 				predicates.add(builder.equal(root.get("status"), status));
 			}
@@ -66,8 +69,8 @@ public class RecordQueryService {
 	}
 
 	@Transactional(readOnly = true)
-	public RecordDetailsResponse details(UUID userId, String id) {
-		ContentRecord record = records.findByIdAndUserId(RecordIds.parse(id), userId)
+	public RecordDetailsResponse details(UUID organizationId, String id) {
+		ContentRecord record = records.findByIdAndOrganizationId(RecordIds.parse(id), organizationId)
 			.orElseThrow(RecordNotFoundException::new);
 		return mapper.toDetails(record, files.findByRecordIdOrderByPositionAsc(record.getId()));
 	}

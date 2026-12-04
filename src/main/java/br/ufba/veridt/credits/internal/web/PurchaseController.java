@@ -26,6 +26,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Permission;
 import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
@@ -49,22 +50,22 @@ public class PurchaseController {
 	public ResponseEntity<PaymentResponse> purchase(Authentication authentication,
 			@RequestHeader("Idempotency-Key") @NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9_-]+") String idempotencyKey,
 			@Valid @RequestBody PurchaseRequest request) {
-		PurchaseResult result = purchaseService.create(CurrentUser.id(authentication), idempotencyKey, request);
+		PurchaseResult result = purchaseService.create(OrganizationContext.require().organizationId(),
+				CurrentUser.id(authentication), idempotencyKey, request);
 		return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.payment());
 	}
 
 	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/payments")
-	public PaymentPageResponse payments(Authentication authentication,
-			@RequestParam(defaultValue = "0") @Min(0) int page,
+	public PaymentPageResponse payments(@RequestParam(defaultValue = "0") @Min(0) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
-		return purchaseService.list(CurrentUser.id(authentication), page, size);
+		return purchaseService.list(OrganizationContext.require().organizationId(), page, size);
 	}
 
 	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/payments/{id}")
-	public PaymentResponse payment(Authentication authentication, @PathVariable UUID id) {
-		return purchaseService.find(CurrentUser.id(authentication), id);
+	public PaymentResponse payment(@PathVariable UUID id) {
+		return purchaseService.find(OrganizationContext.require().organizationId(), id);
 	}
 
 }

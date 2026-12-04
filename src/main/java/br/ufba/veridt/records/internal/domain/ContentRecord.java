@@ -30,6 +30,14 @@ public class ContentRecord {
 	@Column(name = "numero", insertable = false, updatable = false)
 	private Long number;
 
+	/**
+	 * Dona do registro (TEN-04). Nula só nos registros anteriores à V12 de usuários sem organização pessoal; anulável
+	 * no banco por compatibilidade com a versão anterior (ADR-0006).
+	 */
+	@Column(name = "organizacao_id", updatable = false)
+	private UUID organizationId;
+
+	/** Membro que fez o registro. */
 	@Column(name = "usuario_id", nullable = false, updatable = false)
 	private UUID userId;
 
@@ -55,8 +63,10 @@ public class ContentRecord {
 	protected ContentRecord() {
 	}
 
-	public ContentRecord(UUID userId, String title, String url, String responsibleName, Instant startedAt) {
+	public ContentRecord(UUID organizationId, UUID userId, String title, String url, String responsibleName,
+			Instant startedAt) {
 		this.id = UUID.randomUUID();
+		this.organizationId = organizationId;
 		this.userId = userId;
 		this.title = title.strip();
 		this.url = url.strip();
@@ -92,6 +102,10 @@ public class ContentRecord {
 
 	public long getNumber() {
 		return number;
+	}
+
+	public UUID getOrganizationId() {
+		return organizationId;
 	}
 
 	public UUID getUserId() {

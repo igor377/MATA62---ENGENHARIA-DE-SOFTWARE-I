@@ -40,6 +40,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.storage.FileStorage;
 import br.ufba.veridt.storage.InMemoryFileStorage;
@@ -107,8 +108,11 @@ class RecordsWebTests {
 	private UUID ana;
 	private UUID bruno;
 
+	private final TenancyTestData.OrganizacoesDeTeste organizacoes;
+
 	RecordsWebTests(MockMvc mvc, RecordWriter writer, TamperableFileStorage storage, JdbcTemplate jdbc,
-			JsonMapper json) {
+			JsonMapper json, TenancyTestData.OrganizacoesDeTeste organizacoes) {
+		this.organizacoes = organizacoes;
 		this.mvc = mvc;
 		this.writer = writer;
 		this.storage = storage;
@@ -130,11 +134,11 @@ class RecordsWebTests {
 	}
 
 	@Test
-	void listagemMostraSoOsRegistrosDoUsuarioDoMaisNovoParaOMaisAntigo() throws Exception {
+	void listagemMostraSoOsRegistrosDaOrganizacaoDoMaisNovoParaOMaisAntigo() throws Exception {
 		RecordRef primeiro = iniciar(ana, "Primeiro", SITE);
 		RecordRef segundo = iniciar(ana, "Segundo", SITE);
 		RecordRef terceiro = iniciar(ana, "Terceiro", SITE);
-		iniciar(bruno, "De outro usuário", SITE);
+		iniciar(bruno, "De outra organização", SITE);
 
 		mvc.perform(get("/api/records").param("size", "2").with(logado(ana)))
 			.andExpect(status().isOk())
@@ -191,7 +195,25 @@ class RecordsWebTests {
 	}
 
 	@Test
-	void registroDeOutroUsuarioOuIdInvalidoRespondeNaoEncontrado() throws Exception {
+	void membrosDaMesmaOrganizacaoVeemEExportamOsRegistrosUmDoOutro() throws Exception {
+		UUID escritorio = UUID.randomUUID();
+		organizacoes.definir(ana, escritorio, Role.REGISTRADOR);
+		organizacoes.definir(bruno, escritorio, Role.CONSULTA);
+		RecordRef daAna = iniciar(ana, "Da Ana", SITE);
+		anexar(daAna, RecordFileKind.IMAGEM, "image/png");
+		writer.complete(daAna.id());
+
+		mvc.perform(get("/api/records").with(logado(bruno)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.content[0].id").value(daAna.id().toString()));
+		mvc.perform(get("/api/records/" + daAna.id()).with(logado(bruno))).andExpect(status().isOk());
+		mvc.perform(get("/api/records/" + daAna.id() + "/export").with(logado(bruno))).andExpect(status().isOk());
+		assertThat(jdbc.queryForObject("SELECT usuario_id FROM registro WHERE id = ?", UUID.class, daAna.id()))
+			.isEqualTo(ana);
+	}
+
+	@Test
+	void registroDeOutraOrganizacaoOuIdInvalidoRespondeNaoEncontrado() throws Exception {
 		RecordRef doBruno = iniciar(bruno, "Do Bruno", SITE);
 		writer.complete(doBruno.id());
 
@@ -276,12 +298,14 @@ class RecordsWebTests {
 		assertThat(auditoria(registro, "EXPORTACAO_ZIP")).isEmpty();
 	}
 
-	private RecordRef iniciar(UUID dono, String titulo, String url) {
-		return writer.start(dono, new NewRecord(titulo, url, "Ana Souza"));
+	/** Registro feito pelo membro na organização ativa dele. */
+	private RecordRef iniciar(UUID membro, String titulo, String url) {
+		UUID organizacao = organizacoes.defaultOrganization(membro).orElseThrow().organizationId();
+		return writer.start(organizacao, membro, new NewRecord(titulo, url, "Ana Souza"));
 	}
 
 	private StoredFile anexar(RecordRef registro, RecordFileKind tipo, String tipoConteudo) {
-		String chave = "registros/" + registro.id() + "/" + UUID.randomUUID() + ".bin";
+		String chave = registro.storagePrefix() + UUID.randomUUID() + ".bin";
 		StoredFile gravado = storage.store(chave,
 				new ByteArrayInputStream(("conteúdo " + chave).getBytes(StandardCharsets.UTF_8)));
 		writer.attach(registro.id(), new NewRecordFile(tipo, gravado, tipoConteudo, SITE, Instant.now()));
