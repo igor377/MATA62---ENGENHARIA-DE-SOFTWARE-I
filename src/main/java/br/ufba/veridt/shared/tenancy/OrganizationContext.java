@@ -15,6 +15,13 @@ public record OrganizationContext(UUID organizationId, Role role) implements Ser
 	/** Atributo da sessão HTTP que guarda a organização ativa. */
 	public static final String SESSION_ATTRIBUTE = "veridt.organizacaoAtiva";
 
+	/**
+	 * Variável do PostgreSQL com a organização ativa, definida com escopo de transação (TEN-01) e lida pelo Row-Level
+	 * Security (TEN-07). Fora de uma transação com organização, {@code current_setting(..., true)} devolve nulo ou
+	 * vazio: as políticas devem usar {@code NULLIF(current_setting('veridt.organizacao_id', true), '')::uuid}.
+	 */
+	public static final String DATABASE_SETTING = "veridt.organizacao_id";
+
 	private static final ThreadLocal<OrganizationContext> CURRENT = new ThreadLocal<>();
 
 	public OrganizationContext {
