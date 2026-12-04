@@ -3,6 +3,7 @@ package br.ufba.veridt.shared.tenancy;
 import java.io.Serializable;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Organização ativa da sessão e o papel do usuário nela (ADR-0003). Fica guardada na sessão (Spring Session JDBC,
@@ -38,6 +39,28 @@ public record OrganizationContext(UUID organizationId, Role role) implements Ser
 
 	public static void clear() {
 		CURRENT.remove();
+	}
+
+	/**
+	 * Executa na organização indicada (ou sem nenhuma, se nula) e restaura a anterior ao fim, mesmo com exceção. É como
+	 * uma tarefa agendada define a organização explicitamente.
+	 */
+	public static void runAs(OrganizationContext context, Runnable task) {
+		callAs(context, () -> {
+			task.run();
+			return null;
+		});
+	}
+
+	public static <T> T callAs(OrganizationContext context, Supplier<T> task) {
+		OrganizationContext previous = CURRENT.get();
+		set(context);
+		try {
+			return task.get();
+		}
+		finally {
+			set(previous);
+		}
 	}
 
 }
