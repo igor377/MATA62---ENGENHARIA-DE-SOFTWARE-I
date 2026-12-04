@@ -2,7 +2,7 @@ package br.ufba.veridt.credits;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItems;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static br.ufba.veridt.shared.tenancy.TenancyTestData.logado;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
 
@@ -34,7 +35,7 @@ import br.ufba.veridt.notification.internal.sender.EmailSender;
 @SpringBootTest(properties = "veridt.payment.simulation-enabled=true")
 @AutoConfigureMockMvc
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, TenancyTestData.TodosAdministradores.class })
 class CreditsWebTests {
 
 	private static final String COMPRAS = "/api/credits/purchases";
@@ -78,7 +79,7 @@ class CreditsWebTests {
 
 	@Test
 	void compraSemCsrfERecusada() throws Exception {
-		mvc.perform(post(COMPRAS).with(user(ana.toString()))
+		mvc.perform(post(COMPRAS).with(logado(ana))
 			.header("Idempotency-Key", CreditsTestData.chave())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(CreditsTestData.compra("BASICO", PaymentMethod.PIX))))
@@ -88,13 +89,13 @@ class CreditsWebTests {
 
 	@Test
 	void listaOsPacotesESaldoComecaEmZero() throws Exception {
-		mvc.perform(get("/api/credits/packages").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/packages").with(logado(ana)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[0].id").value("BASICO"))
 			.andExpect(jsonPath("$[0].price").value(50.0))
 			.andExpect(jsonPath("$[1].pricePerCredit").value(4.5))
 			.andExpect(jsonPath("$[2].credits").value(100));
-		mvc.perform(get("/api/credits/balance").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/balance").with(logado(ana)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.balance").value(0));
 	}
@@ -127,7 +128,7 @@ class CreditsWebTests {
 
 	@Test
 	void compraSemChaveDeIdempotenciaRetorna400() throws Exception {
-		mvc.perform(post(COMPRAS).with(user(ana.toString())).with(CreditsTestData.csrfDaSpa())
+		mvc.perform(post(COMPRAS).with(logado(ana)).with(CreditsTestData.csrfDaSpa())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(CreditsTestData.compra("BASICO", PaymentMethod.PIX))))
 			.andExpect(status().isBadRequest());
@@ -162,20 +163,20 @@ class CreditsWebTests {
 		String id = idDe(comprar(ana, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
 		simular(ana, id, true).andExpect(status().isOk());
 
-		mvc.perform(get("/api/credits/payments/" + id).with(user(bruno.toString())))
+		mvc.perform(get("/api/credits/payments/" + id).with(logado(bruno)))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value("PAGAMENTO_NAO_ENCONTRADO"));
-		mvc.perform(get("/api/credits/payments").with(user(bruno.toString())))
+		mvc.perform(get("/api/credits/payments").with(logado(bruno)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items").isEmpty());
-		mvc.perform(get("/api/credits/balance").with(user(bruno.toString())))
+		mvc.perform(get("/api/credits/balance").with(logado(bruno)))
 			.andExpect(jsonPath("$.balance").value(0));
 		simular(bruno, id, false).andExpect(status().isNotFound());
 
-		mvc.perform(get("/api/credits/payments").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/payments").with(logado(ana)))
 			.andExpect(jsonPath("$.items[0].id").value(id))
 			.andExpect(jsonPath("$.totalElements").value(1));
-		mvc.perform(get("/api/credits/balance").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/balance").with(logado(ana)))
 			.andExpect(jsonPath("$.balance").value(10));
 	}
 
@@ -187,9 +188,9 @@ class CreditsWebTests {
 		simular(ana, id, true).andExpect(status().isOk());
 		simular(ana, id, false).andExpect(jsonPath("$.status").value("APROVADO"));
 
-		mvc.perform(get("/api/credits/balance").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/balance").with(logado(ana)))
 			.andExpect(jsonPath("$.balance").value(50));
-		mvc.perform(get("/api/credits/payments/" + id).with(user(ana.toString())))
+		mvc.perform(get("/api/credits/payments/" + id).with(logado(ana)))
 			.andExpect(jsonPath("$.status").value("APROVADO"))
 			.andExpect(jsonPath("$.decidedAt").exists());
 	}
@@ -198,16 +199,16 @@ class CreditsWebTests {
 	void simulacaoSemCsrfERecusada() throws Exception {
 		String id = idDe(comprar(ana, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
 
-		mvc.perform(post("/api/credits/payments/" + id + "/simulation").with(user(ana.toString()))
+		mvc.perform(post("/api/credits/payments/" + id + "/simulation").with(logado(ana))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"approved\":true}"))
 			.andExpect(status().isForbidden());
-		mvc.perform(get("/api/credits/balance").with(user(ana.toString())))
+		mvc.perform(get("/api/credits/balance").with(logado(ana)))
 			.andExpect(jsonPath("$.balance").value(0));
 	}
 
 	private ResultActions comprar(UUID usuario, String chave, Object corpo) throws Exception {
-		MockHttpServletRequestBuilder request = post(COMPRAS).with(user(usuario.toString()))
+		MockHttpServletRequestBuilder request = post(COMPRAS).with(logado(usuario))
 			.with(CreditsTestData.csrfDaSpa())
 			.header("Idempotency-Key", chave)
 			.contentType(MediaType.APPLICATION_JSON)
@@ -216,7 +217,7 @@ class CreditsWebTests {
 	}
 
 	private ResultActions simular(UUID usuario, String id, boolean aprovado) throws Exception {
-		return mvc.perform(post("/api/credits/payments/" + id + "/simulation").with(user(usuario.toString()))
+		return mvc.perform(post("/api/credits/payments/" + id + "/simulation").with(logado(usuario))
 			.with(CreditsTestData.csrfDaSpa())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(Map.of("approved", aprovado))));

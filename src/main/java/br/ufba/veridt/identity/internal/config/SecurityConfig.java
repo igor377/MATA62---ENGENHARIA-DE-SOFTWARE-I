@@ -3,6 +3,7 @@ package br.ufba.veridt.identity.internal.config;
 import java.util.List;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -14,6 +15,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.logout.CompositeLogoutHandler;
 import org.springframework.security.web.authentication.logout.LogoutHandler;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
@@ -26,6 +28,8 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfLogoutHandler;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+
+import br.ufba.veridt.identity.MembershipProvider;
 
 /**
  * Nega tudo por padrão e libera só o health check e as rotas públicas de autenticação. Login e logout ficam no
@@ -77,7 +81,8 @@ public class SecurityConfig {
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityErrorWriter errors,
-			SecurityContextRepository securityContextRepository) throws Exception {
+			SecurityContextRepository securityContextRepository, ObjectProvider<MembershipProvider> memberships)
+			throws Exception {
 		http.authorizeHttpRequests(auth -> auth
 			.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 			.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
@@ -97,6 +102,8 @@ public class SecurityConfig {
 						HttpStatus.UNAUTHORIZED, "NAO_AUTENTICADO", "Autenticação necessária."))
 				.accessDeniedHandler((request, response, exception) -> errors.write(response, HttpStatus.FORBIDDEN,
 						"ACESSO_NEGADO", "Acesso negado.")));
+		// Organização ativa da sessão (ADR-0003). Não é um @Bean, para o Boot não registrá-lo de novo como filtro do servlet.
+		http.addFilterAfter(new ActiveOrganizationFilter(memberships), AuthorizationFilter.class);
 		return http.build();
 	}
 

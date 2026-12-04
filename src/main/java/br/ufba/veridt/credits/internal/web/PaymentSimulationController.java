@@ -14,6 +14,8 @@ import br.ufba.veridt.credits.internal.dto.PaymentResponse;
 import br.ufba.veridt.credits.internal.dto.PaymentSimulationRequest;
 import br.ufba.veridt.credits.internal.service.PaymentConfirmationService;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.Permission;
+import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
 /**
  * Só para desenvolvimento, enquanto não há provedor: aprova ou recusa o próprio pedido pelo mesmo serviço que o
@@ -31,6 +33,7 @@ public class PaymentSimulationController {
 		this.confirmationService = confirmationService;
 	}
 
+	@RequiresPermission(Permission.COMPRAR_CREDITOS)
 	@PostMapping("/{id}/simulation")
 	public PaymentResponse simulate(Authentication authentication, @PathVariable UUID id,
 			@Valid @RequestBody PaymentSimulationRequest request) {
