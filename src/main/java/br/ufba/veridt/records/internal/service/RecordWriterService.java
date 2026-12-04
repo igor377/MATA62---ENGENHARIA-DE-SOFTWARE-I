@@ -2,6 +2,7 @@ package br.ufba.veridt.records.internal.service;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import br.ufba.veridt.records.RecordClosedException;
 import br.ufba.veridt.records.RecordFileAlreadyAttachedException;
 import br.ufba.veridt.records.RecordFileKind;
 import br.ufba.veridt.records.RecordFileMismatchException;
+import br.ufba.veridt.records.RecordFileOutsideOrganizationException;
 import br.ufba.veridt.records.RecordFileRef;
 import br.ufba.veridt.records.RecordNotFoundException;
 import br.ufba.veridt.records.RecordRef;
@@ -26,6 +28,7 @@ import br.ufba.veridt.records.internal.repository.ContentRecordFileRepository;
 import br.ufba.veridt.records.internal.repository.ContentRecordRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.storage.FileStorage;
+import br.ufba.veridt.storage.StorageKeys;
 import jakarta.validation.Valid;
 
 @Service
@@ -50,11 +53,13 @@ public class RecordWriterService implements RecordWriter {
 
 	@Override
 	@Transactional
-	public RecordRef start(UUID ownerId, @Valid NewRecord request) {
-		ContentRecord record = records.saveAndFlush(new ContentRecord(ownerId, request.title(), request.url(),
-				request.responsibleName(), Instant.now()));
-		auditLog.recordSuccess(RecordsAuditOperation.REGISTRO_INICIADO, ownerId, record.getId());
-		return new RecordRef(record.getId(), record.getNumber());
+	public RecordRef start(UUID organizationId, UUID userId, @Valid NewRecord request) {
+		Objects.requireNonNull(organizationId, "organizationId");
+		ContentRecord record = records.saveAndFlush(new ContentRecord(organizationId, userId, request.title(),
+				request.url(), request.responsibleName(), Instant.now()));
+		auditLog.recordSuccess(RecordsAuditOperation.REGISTRO_INICIADO, userId, record.getId());
+		return new RecordRef(record.getId(), record.getNumber(),
+				StorageKeys.organizationPrefix(organizationId) + "registros/" + record.getId() + "/");
 	}
 
 	@Override
@@ -65,6 +70,13 @@ public class RecordWriterService implements RecordWriter {
 			auditLog.recordFailure(RecordsAuditOperation.ARQUIVO_ANEXADO, record.getUserId(), record.getId(),
 					"REGISTRO_ENCERRADO");
 			throw new RecordClosedException();
+		}
+		// Registros anteriores à V12 sem organização aceitam a chave antiga.
+		if (record.getOrganizationId() != null
+				&& !request.stored().key().startsWith(StorageKeys.organizationPrefix(record.getOrganizationId()))) {
+			auditLog.recordFailure(RecordsAuditOperation.ARQUIVO_ANEXADO, record.getUserId(), record.getId(),
+					"ARQUIVO_FORA_DA_ORGANIZACAO");
+			throw new RecordFileOutsideOrganizationException();
 		}
 		boolean matches = storage.find(request.stored().key()).filter(request.stored()::equals).isPresent();
 		if (!matches) {

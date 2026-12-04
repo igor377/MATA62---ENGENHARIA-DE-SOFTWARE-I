@@ -64,10 +64,10 @@ public class PaymentConfirmationService {
 		return mapper.toResponse(purchase);
 	}
 
-	/** Simulação de desenvolvimento: só o dono decide o próprio pedido. */
+	/** Simulação de desenvolvimento: só quem está na organização dona do pedido o decide. */
 	@Transactional
-	public PaymentResponse simulate(UUID userId, UUID purchaseId, boolean approved) {
-		purchases.findByIdAndUserId(purchaseId, userId).orElseThrow(PurchaseNotFoundException::new);
+	public PaymentResponse simulate(UUID organizationId, UUID purchaseId, boolean approved) {
+		purchases.findByIdAndOrganizationId(purchaseId, organizationId).orElseThrow(PurchaseNotFoundException::new);
 		return confirm(purchaseId, approved);
 	}
 
@@ -80,7 +80,7 @@ public class PaymentConfirmationService {
 		}
 		purchase.approve(now);
 		// A chave por pedido é uma segunda barreira: mesmo que o status falhasse, o crédito não se repetiria.
-		ledger.credit(purchase.getUserId(), purchase.getCredits(), CreditOrigin.COMPRA, purchase.getId(),
+		ledger.credit(purchase.getOrganizationId(), purchase.getUserId(), purchase.getCredits(), CreditOrigin.COMPRA, purchase.getId(),
 				"pedido:" + purchase.getId());
 		events.publishEvent(new EmailRequested(purchase.getBilling().getEmail(), EmailType.COMPRA_CONFIRMADA,
 				Map.of("nome", purchase.getBilling().getFullName(), "pacote", purchase.getPackageName(), "creditos",

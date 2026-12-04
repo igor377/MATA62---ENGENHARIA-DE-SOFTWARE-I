@@ -68,8 +68,12 @@ public class RecordExportService {
 		this.readOnly.setReadOnly(true);
 	}
 
-	public void export(UUID userId, String id, ExportTarget target) throws IOException {
-		Plan plan = readOnly.execute(status -> load(userId, RecordIds.parse(id)));
+	/**
+	 * @param organizationId organização ativa: registro de outra organização é "não encontrado"
+	 * @param userId quem exporta, para a auditoria
+	 */
+	public void export(UUID organizationId, UUID userId, String id, ExportTarget target) throws IOException {
+		Plan plan = readOnly.execute(status -> load(organizationId, RecordIds.parse(id)));
 		ContentRecord record = plan.record();
 		if (record.isInProgress()) {
 			auditLog.recordFailure(RecordsAuditOperation.EXPORTACAO_ZIP, userId, record.getId(),
@@ -85,8 +89,9 @@ public class RecordExportService {
 		auditLog.recordSuccess(RecordsAuditOperation.EXPORTACAO_ZIP, userId, record.getId());
 	}
 
-	private Plan load(UUID userId, UUID id) {
-		ContentRecord record = records.findByIdAndUserId(id, userId).orElseThrow(RecordNotFoundException::new);
+	private Plan load(UUID organizationId, UUID id) {
+		ContentRecord record = records.findByIdAndOrganizationId(id, organizationId)
+			.orElseThrow(RecordNotFoundException::new);
 		return new Plan(record, files.findByRecordIdOrderByPositionAsc(record.getId()));
 	}
 

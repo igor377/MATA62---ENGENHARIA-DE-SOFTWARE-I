@@ -34,6 +34,18 @@ public record OrganizationContext(UUID organizationId, Role role) implements Ser
 		return CURRENT.get();
 	}
 
+	/**
+	 * Organização ativa de uma rota que exige permissão. O {@code PermissionInterceptor} já responde 403 sem
+	 * organização, então a ausência aqui é erro de programação.
+	 */
+	public static OrganizationContext require() {
+		OrganizationContext context = CURRENT.get();
+		if (context == null) {
+			throw new IllegalStateException("Sem organização ativa");
+		}
+		return context;
+	}
+
 	/** Usado só pelo filtro que monta o contexto da requisição. */
 	public static void set(OrganizationContext context) {
 		if (context == null) {

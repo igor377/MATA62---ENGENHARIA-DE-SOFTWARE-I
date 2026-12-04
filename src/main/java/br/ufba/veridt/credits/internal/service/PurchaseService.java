@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.annotation.Validated;
 
 import br.ufba.veridt.credits.internal.audit.CreditsAuditOperation;
+import br.ufba.veridt.credits.IdempotencyKeyConflictException;
 import br.ufba.veridt.credits.internal.domain.CreditPackage;
 import br.ufba.veridt.credits.internal.domain.Purchase;
 import br.ufba.veridt.credits.internal.dto.PaymentPageResponse;
@@ -31,8 +32,9 @@ import br.ufba.veridt.shared.audit.AuditLog;
 import jakarta.validation.Valid;
 
 /**
- * Pedidos de compra (CRE-03). O valor vem do pacote, no servidor. A mesma chave de idempotência do mesmo usuário
- * devolve o pedido já criado, inclusive quando duas requisições chegam juntas.
+ * Pedidos de compra (CRE-03), da organização ativa (TEN-03). O valor vem do pacote, no servidor. A mesma chave de
+ * idempotência do mesmo usuário devolve o pedido já criado, inclusive quando duas requisições chegam juntas; repetida
+ * em outra organização, é recusada (409).
  */
 @Service
 @Validated
@@ -55,43 +57,50 @@ public class PurchaseService {
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
-	public PurchaseResult create(UUID userId, String idempotencyKey, @Valid PurchaseRequest request) {
-		Optional<PurchaseResult> repeated = existing(userId, idempotencyKey);
+	public PurchaseResult create(UUID organizationId, UUID userId, String idempotencyKey,
+			@Valid PurchaseRequest request) {
+		Optional<PurchaseResult> repeated = existing(organizationId, userId, idempotencyKey);
 		if (repeated.isPresent()) {
 			return repeated.get();
 		}
 		try {
-			return new PurchaseResult(transaction.execute(status -> newPurchase(userId, idempotencyKey, request)),
+			return new PurchaseResult(transaction.execute(status -> newPurchase(organizationId, userId, idempotencyKey, request)),
 					true);
 		}
 		catch (DataIntegrityViolationException ex) {
 			// Outra requisição com a mesma chave criou o pedido entre a consulta e a gravação.
-			return existing(userId, idempotencyKey).orElseThrow(() -> ex);
+			return existing(organizationId, userId, idempotencyKey).orElseThrow(() -> ex);
 		}
 	}
 
 	@Transactional(readOnly = true)
-	public PaymentResponse find(UUID userId, UUID purchaseId) {
-		return purchases.findByIdAndUserId(purchaseId, userId)
+	public PaymentResponse find(UUID organizationId, UUID purchaseId) {
+		return purchases.findByIdAndOrganizationId(purchaseId, organizationId)
 			.map(mapper::toResponse)
 			.orElseThrow(PurchaseNotFoundException::new);
 	}
 
 	@Transactional(readOnly = true)
-	public PaymentPageResponse list(UUID userId, int page, int size) {
-		return mapper.toPage(purchases.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(page, size)));
+	public PaymentPageResponse list(UUID organizationId, int page, int size) {
+		return mapper.toPage(
+				purchases.findByOrganizationIdOrderByCreatedAtDesc(organizationId, PageRequest.of(page, size)));
 	}
 
-	private Optional<PurchaseResult> existing(UUID userId, String idempotencyKey) {
-		return purchases.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
-			.map(purchase -> new PurchaseResult(mapper.toResponse(purchase), false));
+	private Optional<PurchaseResult> existing(UUID organizationId, UUID userId, String idempotencyKey) {
+		return purchases.findByUserIdAndIdempotencyKey(userId, idempotencyKey).map(purchase -> {
+			if (!organizationId.equals(purchase.getOrganizationId())) {
+				throw new IdempotencyKeyConflictException();
+			}
+			return new PurchaseResult(mapper.toResponse(purchase), false);
+		});
 	}
 
 	/** TODO CRE-04: com o provedor real, chamar o gateway depois do commit e com timeout. */
-	private PaymentResponse newPurchase(UUID userId, String idempotencyKey, PurchaseRequest request) {
+	private PaymentResponse newPurchase(UUID organizationId, UUID userId, String idempotencyKey,
+			PurchaseRequest request) {
 		CreditPackage creditPackage = packages.findByCodeAndActiveTrue(request.packageId())
 			.orElseThrow(PackageUnavailableException::new);
-		Purchase purchase = new Purchase(userId, idempotencyKey, creditPackage, request.method(),
+		Purchase purchase = new Purchase(organizationId, userId, idempotencyKey, creditPackage, request.method(),
 				mapper.toBilling(request.billing()), Instant.now().truncatedTo(ChronoUnit.MICROS));
 		purchases.saveAndFlush(purchase);
 

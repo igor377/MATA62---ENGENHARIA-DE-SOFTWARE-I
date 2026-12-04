@@ -23,6 +23,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Permission;
 import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
@@ -42,20 +43,19 @@ public class RecordsController {
 
 	@RequiresPermission(Permission.CONSULTAR_REGISTROS)
 	@GetMapping
-	public RecordPageResponse list(Authentication authentication,
-			@RequestParam(defaultValue = "0") @Min(0) int page,
+	public RecordPageResponse list(@RequestParam(defaultValue = "0") @Min(0) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
 			@RequestParam(required = false) RecordStatus status,
 			@RequestParam(required = false) @Size(max = 100) String q,
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from) {
-		return queries.list(CurrentUser.id(authentication), page, size, status, q,
+		return queries.list(OrganizationContext.require().organizationId(), page, size, status, q,
 				from == null ? null : from.toInstant());
 	}
 
 	@RequiresPermission(Permission.CONSULTAR_REGISTROS)
 	@GetMapping("/{id}")
-	public RecordDetailsResponse details(Authentication authentication, @PathVariable String id) {
-		return queries.details(CurrentUser.id(authentication), id);
+	public RecordDetailsResponse details(@PathVariable String id) {
+		return queries.details(OrganizationContext.require().organizationId(), id);
 	}
 
 	/** O ZIP é escrito direto na resposta, nesta thread, para manter o contexto de auditoria da requisição. */
@@ -63,7 +63,8 @@ public class RecordsController {
 	@GetMapping("/{id}/export")
 	public void export(Authentication authentication, @PathVariable String id, HttpServletResponse response)
 			throws IOException {
-		exports.export(CurrentUser.id(authentication), id, fileName -> {
+		exports.export(OrganizationContext.require().organizationId(), CurrentUser.id(authentication), id,
+				fileName -> {
 			response.setContentType("application/zip");
 			response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
 					ContentDisposition.attachment().filename(fileName).build().toString());

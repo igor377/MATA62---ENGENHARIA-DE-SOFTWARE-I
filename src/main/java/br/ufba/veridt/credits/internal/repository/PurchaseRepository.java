@@ -15,11 +15,12 @@ import jakarta.persistence.LockModeType;
 
 public interface PurchaseRepository extends JpaRepository<Purchase, UUID> {
 
-	Optional<Purchase> findByIdAndUserId(UUID id, UUID userId);
+	Optional<Purchase> findByIdAndOrganizationId(UUID id, UUID organizationId);
 
+	/** A chave é única por usuário (V6), em qualquer organização. */
 	Optional<Purchase> findByUserIdAndIdempotencyKey(UUID userId, String idempotencyKey);
 
-	Page<Purchase> findByUserIdOrderByCreatedAtDesc(UUID userId, Pageable pageable);
+	Page<Purchase> findByOrganizationIdOrderByCreatedAtDesc(UUID organizationId, Pageable pageable);
 
 	/** Trava o pedido: confirmações simultâneas do mesmo pagamento são aplicadas uma de cada vez. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

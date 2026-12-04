@@ -1,5 +1,7 @@
 package br.ufba.veridt.storage;
 
+import java.util.Objects;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -15,6 +17,14 @@ public final class StorageKeys {
 	private static final Pattern VALID = Pattern.compile("[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*");
 
 	private StorageKeys() {
+	}
+
+	/**
+	 * Prefixo das chaves de uma organização (ADR-0004, TEN-05): {@code organizacoes/<uuid>/}. Quem grava monta a chave
+	 * a partir dele; quem anexa confere que a chave começa por ele.
+	 */
+	public static String organizationPrefix(UUID organizationId) {
+		return "organizacoes/" + Objects.requireNonNull(organizationId) + "/";
 	}
 
 	public static String requireValid(String key) {

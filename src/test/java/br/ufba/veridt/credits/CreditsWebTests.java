@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
@@ -47,14 +48,16 @@ class CreditsWebTests {
 	private final MockMvc mvc;
 	private final JsonMapper json;
 	private final JdbcTemplate jdbc;
+	private final TenancyTestData.OrganizacoesDeTeste organizacoes;
 
 	private UUID ana;
 	private UUID bruno;
 
-	CreditsWebTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc) {
+	CreditsWebTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc, TenancyTestData.OrganizacoesDeTeste organizacoes) {
 		this.mvc = mvc;
 		this.json = json;
 		this.jdbc = jdbc;
+		this.organizacoes = organizacoes;
 	}
 
 	@BeforeEach
@@ -159,7 +162,7 @@ class CreditsWebTests {
 	}
 
 	@Test
-	void usuarioNaoVePedidoNemSaldoDeOutro() throws Exception {
+	void membroDeOutraOrganizacaoNaoVePedidoNemSaldo() throws Exception {
 		String id = idDe(comprar(ana, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
 		simular(ana, id, true).andExpect(status().isOk());
 
@@ -178,6 +181,41 @@ class CreditsWebTests {
 			.andExpect(jsonPath("$.totalElements").value(1));
 		mvc.perform(get("/api/credits/balance").with(logado(ana)))
 			.andExpect(jsonPath("$.balance").value(10));
+	}
+
+	@Test
+	void membrosDaMesmaOrganizacaoVeemOMesmoSaldoEPedidos() throws Exception {
+		UUID escritorio = UUID.randomUUID();
+		UUID carla = UUID.randomUUID();
+		organizacoes.definir(ana, escritorio, Role.ADMINISTRADOR);
+		organizacoes.definir(carla, escritorio, Role.CONSULTA);
+		String id = idDe(comprar(ana, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
+		simular(ana, id, true).andExpect(status().isOk());
+
+		mvc.perform(get("/api/credits/balance").with(logado(carla)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.balance").value(10));
+		mvc.perform(get("/api/credits/payments/" + id).with(logado(carla))).andExpect(status().isOk());
+		mvc.perform(get("/api/credits/payments").with(logado(carla)))
+			.andExpect(jsonPath("$.items[0].id").value(id));
+		// O saldo da organização pessoal da Ana não recebeu nada.
+		organizacoes.definir(ana, TenancyTestData.OrganizacoesDeTeste.propria(ana), Role.ADMINISTRADOR);
+		mvc.perform(get("/api/credits/balance").with(logado(ana))).andExpect(jsonPath("$.balance").value(0));
+	}
+
+	@Test
+	void consultaNaoCompraNemSimula() throws Exception {
+		UUID escritorio = UUID.randomUUID();
+		UUID carla = UUID.randomUUID();
+		organizacoes.definir(ana, escritorio, Role.ADMINISTRADOR);
+		organizacoes.definir(carla, escritorio, Role.CONSULTA);
+		String id = idDe(comprar(ana, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
+
+		comprar(carla, CreditsTestData.chave(), CreditsTestData.compra("BASICO", PaymentMethod.PIX))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("PERMISSAO_NEGADA"));
+		simular(carla, id, true).andExpect(status().isForbidden());
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pedido_credito", Integer.class)).isOne();
 	}
 
 	@Test
