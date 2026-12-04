@@ -80,7 +80,8 @@ public class PasswordResetService {
 		return new InvalidResetTokenException();
 	}
 
-	private void issueToken(User user) {
+	/** Também é o "defina sua senha" do administrador criado na instalação dedicada (TEN-09). */
+	void issueToken(User user) {
 		Instant now = Instant.now();
 		tokens.invalidateActiveTokens(user.getId(), now);
 		String token = SecureTokens.newToken();

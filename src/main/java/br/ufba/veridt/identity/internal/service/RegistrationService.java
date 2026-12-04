@@ -25,6 +25,8 @@ import br.ufba.veridt.identity.internal.repository.OabRegistrationRepository;
 import br.ufba.veridt.identity.internal.repository.UserRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
 import jakarta.validation.Valid;
+import br.ufba.veridt.identity.internal.exception.RegistrationByInvitationOnlyException;
+import br.ufba.veridt.shared.tenancy.TenancyProperties;
 
 /**
  * Cadastro de usuários (REQ 01). A senha é gravada só como hash Argon2id. A conta nasce sem o e-mail confirmado: o
@@ -42,10 +44,12 @@ public class RegistrationService {
 	private final EmailConfirmationService emailConfirmation;
 	private final ApplicationEventPublisher events;
 	private final AuditLog auditLog;
+	private final TenancyProperties tenancy;
 
 	public RegistrationService(UserRepository users, OabRegistrationRepository oabRegistrations, UserMapper mapper,
 			PasswordEncoder passwordEncoder, RegistrationConstraintTranslator constraintTranslator,
-			EmailConfirmationService emailConfirmation, ApplicationEventPublisher events, AuditLog auditLog) {
+			EmailConfirmationService emailConfirmation, ApplicationEventPublisher events, AuditLog auditLog,
+			TenancyProperties tenancy) {
 		this.users = users;
 		this.oabRegistrations = oabRegistrations;
 		this.mapper = mapper;
@@ -54,10 +58,15 @@ public class RegistrationService {
 		this.emailConfirmation = emailConfirmation;
 		this.events = events;
 		this.auditLog = auditLog;
+		this.tenancy = tenancy;
 	}
 
 	@Transactional
 	public UserResponse register(@Valid RegisterUserRequest request) {
+		// P21: na instalação dedicada a conta nasce de um convite (ORG-05), não do cadastro aberto.
+		if (tenancy.dedicated()) {
+			throw new RegistrationByInvitationOnlyException();
+		}
 		List<OabRegistrationRequest> requestedOab = request.oabRegistrations() == null ? List.of()
 				: request.oabRegistrations();
 		assertAvailable(request, requestedOab);
