@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -22,16 +23,22 @@ import org.springframework.test.context.TestConstructor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.identity.UserRegistered;
 import br.ufba.veridt.organization.internal.domain.Membership;
 import br.ufba.veridt.organization.internal.domain.Organization;
 import br.ufba.veridt.organization.internal.domain.OrganizationType;
-import br.ufba.veridt.organization.internal.domain.Role;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
+import br.ufba.veridt.organization.internal.exception.OrganizationNotFoundException;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
+import br.ufba.veridt.organization.internal.service.MembershipService;
+import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.audit.AuditRepository;
 
 @ApplicationModuleTest
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class })
 class OrganizationModuleTests {
 
 	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
@@ -41,13 +48,118 @@ class OrganizationModuleTests {
 	private final MembershipRepository memberships;
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate transaction;
+	private final ApplicationEventPublisher events;
+	private final MembershipService membershipService;
 
 	OrganizationModuleTests(OrganizationRepository organizations, MembershipRepository memberships, JdbcTemplate jdbc,
-			TransactionTemplate transaction) {
+			TransactionTemplate transaction, ApplicationEventPublisher events, MembershipService membershipService) {
 		this.organizations = organizations;
 		this.memberships = memberships;
 		this.jdbc = jdbc;
 		this.transaction = transaction;
+		this.events = events;
+		this.membershipService = membershipService;
+	}
+
+	// ORG-03: organização ativa
+
+	@Test
+	void organizacaoPadraoEAPessoalAteOUsuarioEscolherOutra() {
+		UUID ana = usuario();
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
+		UUID pessoal = organizations.findByPersonalUserId(ana).orElseThrow().getId();
+		UUID escritorio = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, usuario(), "ADMINISTRADOR");
+			membro(id, ana, "CONSULTA");
+			return id;
+		});
+
+		assertThat(membershipService.defaultOrganization(ana))
+			.contains(new OrganizationContext(pessoal, Role.ADMINISTRADOR));
+
+		assertThat(membershipService.select(ana, escritorio.toString()))
+			.isEqualTo(new OrganizationContext(escritorio, Role.CONSULTA));
+		assertThat(membershipService.defaultOrganization(ana))
+			.contains(new OrganizationContext(escritorio, Role.CONSULTA));
+		assertThat(jdbc.queryForObject("SELECT papel FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?",
+				String.class, escritorio, ana))
+			.isEqualTo("CONSULTA");
+	}
+
+	@Test
+	void escolherOrganizacaoDaQualNaoEMembroOuIdInvalidoNaoEncontra() {
+		UUID ana = usuario();
+		UUID escritorio = transaction.execute(status -> {
+			UUID id = escritorio();
+			membro(id, usuario(), "ADMINISTRADOR");
+			return id;
+		});
+
+		for (String id : List.of(escritorio.toString(), UUID.randomUUID().toString(), "x", escritorio.toString().toUpperCase())) {
+			assertThatThrownBy(() -> membershipService.select(ana, id))
+				.isInstanceOf(OrganizationNotFoundException.class);
+		}
+		assertThat(membershipService.defaultOrganization(ana)).isEmpty();
+	}
+
+	// ORG-02: organização pessoal no cadastro e para os usuários anteriores
+
+	@Test
+	void cadastroCriaAOrganizacaoPessoalNaMesmaTransacaoEAudita() {
+		UUID ana = usuario();
+
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
+
+		Organization pessoal = organizations.findByPersonalUserId(ana).orElseThrow();
+		assertThat(pessoal.getType()).isEqualTo(OrganizationType.PESSOAL);
+		assertThat(memberships.findByUserId(ana)).singleElement().satisfies(membro -> {
+			assertThat(membro.getOrganizationId()).isEqualTo(pessoal.getId());
+			assertThat(membro.getRole()).isEqualTo(Role.ADMINISTRADOR);
+		});
+		assertThat(jdbc.queryForList("SELECT operacao FROM auditoria WHERE recurso_id = ? AND usuario_id = ?",
+				String.class, pessoal.getId(), ana))
+			.containsExactly("ORGANIZACAO_PESSOAL_CRIADA");
+	}
+
+	@Test
+	void eventoRepetidoNaoCriaSegundaOrganizacaoPessoal() {
+		UUID ana = usuario();
+
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE usuario_pessoal_id = ?", Integer.class,
+				ana))
+			.isEqualTo(1);
+		assertThat(memberships.findByUserId(ana)).hasSize(1);
+	}
+
+	@Test
+	void migracaoCriaAOrganizacaoPessoalDosUsuariosAnterioresSemDuplicar() {
+		UUID comOrganizacao = usuario();
+		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(comOrganizacao)));
+		UUID antigo1 = usuario();
+		UUID antigo2 = usuario();
+
+		Integer criadas = transaction
+			.execute(status -> jdbc.queryForObject("SELECT criar_organizacoes_pessoais_pendentes()", Integer.class));
+		Integer deNovo = transaction
+			.execute(status -> jdbc.queryForObject("SELECT criar_organizacoes_pessoais_pendentes()", Integer.class));
+
+		// Outros testes da classe podem ter deixado usuários sem organização: conta-se ao menos os dois antigos.
+		assertThat(criadas).isGreaterThanOrEqualTo(2);
+		assertThat(deNovo).isZero();
+		for (UUID usuario : List.of(comOrganizacao, antigo1, antigo2)) {
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE usuario_pessoal_id = ?",
+					Integer.class, usuario))
+				.isEqualTo(1);
+			assertThat(memberships.findByUserId(usuario)).singleElement()
+				.satisfies(membro -> assertThat(membro.getRole()).isEqualTo(Role.ADMINISTRADOR));
+		}
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM usuario u WHERE NOT EXISTS "
+				+ "(SELECT 1 FROM organizacao o WHERE o.usuario_pessoal_id = u.id)", Integer.class))
+			.isZero();
 	}
 
 	@Test

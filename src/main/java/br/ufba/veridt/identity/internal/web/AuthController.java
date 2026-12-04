@@ -15,8 +15,10 @@ import br.ufba.veridt.identity.internal.service.AuthenticationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.PermissionNotRequired;
 
 @RestController
+@PermissionNotRequired
 @RequestMapping("/api/auth")
 public class AuthController {
 

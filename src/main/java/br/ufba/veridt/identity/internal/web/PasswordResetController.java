@@ -11,8 +11,10 @@ import br.ufba.veridt.identity.internal.dto.RequestPasswordResetRequest;
 import br.ufba.veridt.identity.internal.dto.ResetPasswordRequest;
 import br.ufba.veridt.identity.internal.service.PasswordResetService;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.PermissionNotRequired;
 
 @RestController
+@PermissionNotRequired
 @RequestMapping("/api/auth/password-reset")
 public class PasswordResetController {
 

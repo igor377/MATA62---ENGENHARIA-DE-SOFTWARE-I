@@ -23,6 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import br.ufba.veridt.shared.tenancy.Permission;
+import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
 /** Registros do usuário logado (REQ 12, 13 e 15). Registro de outro usuário responde 404, como um inexistente. */
 @RestController
@@ -38,6 +40,7 @@ public class RecordsController {
 		this.exports = exports;
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_REGISTROS)
 	@GetMapping
 	public RecordPageResponse list(Authentication authentication,
 			@RequestParam(defaultValue = "0") @Min(0) int page,
@@ -49,12 +52,14 @@ public class RecordsController {
 				from == null ? null : from.toInstant());
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_REGISTROS)
 	@GetMapping("/{id}")
 	public RecordDetailsResponse details(Authentication authentication, @PathVariable String id) {
 		return queries.details(CurrentUser.id(authentication), id);
 	}
 
 	/** O ZIP é escrito direto na resposta, nesta thread, para manter o contexto de auditoria da requisição. */
+	@RequiresPermission(Permission.EXPORTAR_REGISTROS)
 	@GetMapping("/{id}/export")
 	public void export(Authentication authentication, @PathVariable String id, HttpServletResponse response)
 			throws IOException {

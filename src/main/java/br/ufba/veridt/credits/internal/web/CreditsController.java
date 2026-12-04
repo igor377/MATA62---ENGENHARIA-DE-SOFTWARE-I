@@ -11,6 +11,8 @@ import br.ufba.veridt.credits.CreditLedger;
 import br.ufba.veridt.credits.internal.dto.BalanceResponse;
 import br.ufba.veridt.credits.internal.dto.CreditPackageResponse;
 import br.ufba.veridt.credits.internal.service.PackageService;
+import br.ufba.veridt.shared.tenancy.Permission;
+import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
 @RestController
 @RequestMapping("/api/credits")
@@ -24,11 +26,13 @@ public class CreditsController {
 		this.ledger = ledger;
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/packages")
 	public List<CreditPackageResponse> packages() {
 		return packageService.listActive();
 	}
 
+	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/balance")
 	public BalanceResponse balance(Authentication authentication) {
 		return new BalanceResponse(ledger.balance(CurrentUser.id(authentication)));
