@@ -25,7 +25,9 @@ Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.m
 
 - **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes e exportação em ZIP com verificação de integridade. O relatório (REQ 14) aguarda as decisões P5 e P8.
 
-- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Convites e gestão de membros vêm depois.
+- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Convites e gestão de membros vêm depois.
+
+- **Isolamento no banco (nova demanda):** a aplicação conecta com um usuário que não é dono das tabelas, e o Row-Level Security do PostgreSQL só mostra as linhas da organização ativa. Há também o modo dedicado, com uma única organização por instalação.
 
 A captura ainda será implementada; até lá, nenhum registro é criado pela aplicação.
 
@@ -65,7 +67,7 @@ As características prioritárias são segurança, auditabilidade, confiabilidad
 
 **Pré-requisito:** Docker com Docker Compose. Não é preciso instalar Java: o `Dockerfile` compila a aplicação dentro do contêiner.
 
-1. Copie o `.env.example` para `.env` na raiz do projeto e defina `POSTGRES_PASSWORD` e `S3_SECRET_KEY`. O `.env` não deve ser commitado.
+1. Copie o `.env.example` para `.env` na raiz do projeto e defina `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` e `S3_SECRET_KEY`. O `.env` não deve ser commitado.
 
    ```bash
    cp .env.example .env
@@ -98,11 +100,14 @@ docker compose down
 
 ### Variáveis de ambiente
 
-Só as do PostgreSQL são obrigatórias. As demais têm um padrão de desenvolvimento, definido no `compose.yaml` e no `application.properties`, e devem ser definidas em produção.
+Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As demais têm um padrão de desenvolvimento, definido no `compose.yaml` e no `application.properties`, e devem ser definidas em produção.
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Obrigatórias | Banco de dados |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Obrigatórias | Banco de dados. O `POSTGRES_USER` é o dono das tabelas e só roda as migrations |
+| `APP_DB_USER`, `APP_DB_PASSWORD` | `veridt_app`, senha obrigatória | Usuário com que a aplicação conecta: sem posse das tabelas e sujeito ao Row-Level Security. O serviço `postgres-roles` do Compose o cria (ou atualiza a senha) a cada `up`, inclusive num banco que já existe |
+| `TENANCY_MODE` | `SHARED` | `SHARED`: várias organizações no mesmo banco. `DEDICATED`: uma única organização, criada na primeira subida, e cadastro só por convite. A instalação grava o modo no banco e não sobe com outro depois |
+| `INSTALLATION_ORGANIZATION_ID`, `INSTALLATION_ORGANIZATION_TYPE`, `INSTALLATION_ORGANIZATION_NAME`, `INSTALLATION_ADMIN_NAME`, `INSTALLATION_ADMIN_EMAIL`, `INSTALLATION_ADMIN_CPF` | vazias | Obrigatórias no modo dedicado: ID fixo, tipo (`ESCRITORIO` ou `INSTITUICAO_PUBLICA`) e nome da organização, e o primeiro administrador, que recebe por e-mail o link para definir a senha. Instituição pública só existe nesse modo |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | `veridt`, `veridt-dev-secret` | Credenciais do armazenamento. **Troque o segredo:** o padrão é público |
 | `S3_BUCKET` | `veridt-arquivos` | Bucket dos arquivos, criado na primeira gravação |
 | `FRONTEND_PATH` | `../-MATA62---ENGENHARIA-DE-SOFTWARE-I-frontend` | Pasta do repositório do frontend |
@@ -113,7 +118,7 @@ Só as do PostgreSQL são obrigatórias. As demais têm um padrão de desenvolvi
 | `CONFIRMATION_URL` | `http://localhost:3000/confirmar-email` | Página do frontend que recebe o link de confirmação de e-mail e envia o token ao backend |
 | `CONFIRMATION_TOKEN_VALIDITY` | `24h` | Validade do link de confirmação de e-mail |
 | `UNCONFIRMED_ACCOUNT_RETENTION` | `7d` | Tempo até uma conta sem e-mail confirmado ser apagada, liberando o e-mail e o CPF |
-| `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção** |
+| `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção.** A aplicação não sobe com ela ligada no modo dedicado ou com outro provedor que não o falso |
 | `TRUSTED_PROXIES` | vazio no código, `172.28.0.10` (nginx do frontend) no `compose.yaml` | IPs ou CIDRs cujo `X-Forwarded-For` é aceito para gravar o IP real na auditoria. Vazio: usa sempre o endereço da conexão |
 | `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria; uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
@@ -132,7 +137,7 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | Método e rota | Acesso | Descrição |
 |---|---|---|
 | `GET /api/auth/csrf` | Público | Grava o cookie `XSRF-TOKEN` |
-| `POST /api/auth/register` | Público | Cadastro de usuário comum ou advogado, com inscrições na OAB; envia o e-mail de confirmação |
+| `POST /api/auth/register` | Público | Cadastro de usuário comum ou advogado, com inscrições na OAB; envia o e-mail de confirmação. No modo dedicado responde 422 `CADASTRO_SOMENTE_POR_CONVITE` |
 | `POST /api/auth/email-confirmation/confirm` | Público | Confirma o e-mail com o `token` do link |
 | `POST /api/auth/email-confirmation/resend` | Público | Reenvia o link de confirmação; responde 202 com e-mail cadastrado ou não |
 | `POST /api/auth/login` | Público | Login com `email` e `password` em JSON; cria o cookie `SESSION`. Com o e-mail ainda não confirmado, responde 403 `EMAIL_NAO_CONFIRMADO` |
@@ -185,6 +190,8 @@ Para rodar uma classe só: `./mvnw test -Dtest=NomeDaClasse`.
 
 | Sintoma | Causa e solução |
 |---|---|
+| `password authentication failed for user "veridt_app"` | Falta `APP_DB_PASSWORD` no `.env`, ou a aplicação roda na máquina sem o serviço `postgres-roles` ter rodado. Defina a variável e rode `docker compose up postgres-roles` |
+| `A instalação foi criada no modo ...` ao subir | `TENANCY_MODE` (ou a organização dedicada) difere do gravado no banco. Trocar de modo exige migração dos dados; em desenvolvimento, volte ao modo anterior ou recrie o volume |
 | `role "..." does not exist` ao subir | O PostgreSQL só aplica `POSTGRES_USER`, `POSTGRES_DB` e `POSTGRES_PASSWORD` a um volume vazio. Se você os alterou depois do primeiro `up`, rode `docker compose down -v`, que **apaga os dados do banco**, e suba de novo |
 | Erro de build do `frontend` | O repositório do frontend não está ao lado deste. Clone-o ou defina `FRONTEND_PATH` no `.env` |
 | 502 nas chamadas à API logo após o `up` | O backend leva cerca de 30 segundos para iniciar; as páginas do frontend já respondem antes disso |

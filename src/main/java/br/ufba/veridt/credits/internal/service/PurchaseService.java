@@ -46,6 +46,7 @@ public class PurchaseService {
 	private final CreditsMapper mapper;
 	private final AuditLog auditLog;
 	private final TransactionTemplate transaction;
+	private final TransactionTemplate readOnly;
 
 	public PurchaseService(CreditPackageRepository packages, PurchaseRepository purchases, PaymentGateway gateway,
 			CreditsMapper mapper, AuditLog auditLog, PlatformTransactionManager transactionManager) {
@@ -55,6 +56,8 @@ public class PurchaseService {
 		this.mapper = mapper;
 		this.auditLog = auditLog;
 		this.transaction = new TransactionTemplate(transactionManager);
+		this.readOnly = new TransactionTemplate(transactionManager);
+		this.readOnly.setReadOnly(true);
 	}
 
 	public PurchaseResult create(UUID organizationId, UUID userId, String idempotencyKey,
@@ -68,8 +71,10 @@ public class PurchaseService {
 					true);
 		}
 		catch (DataIntegrityViolationException ex) {
-			// Outra requisição com a mesma chave criou o pedido entre a consulta e a gravação.
-			return existing(organizationId, userId, idempotencyKey).orElseThrow(() -> ex);
+			// Outra requisição com a mesma chave criou o pedido entre a consulta e a gravação. Se ele não aparece, é de
+			// outra organização: o RLS só mostra os pedidos da ativa.
+			return existing(organizationId, userId, idempotencyKey).orElseThrow(() -> isKeyViolation(ex)
+					? new IdempotencyKeyConflictException() : ex);
 		}
 	}
 
@@ -86,13 +91,18 @@ public class PurchaseService {
 				purchases.findByOrganizationIdOrderByCreatedAtDesc(organizationId, PageRequest.of(page, size)));
 	}
 
+	/** Numa transação própria, que informa a organização ativa ao banco: fora dela o RLS não mostra nenhum pedido. */
 	private Optional<PurchaseResult> existing(UUID organizationId, UUID userId, String idempotencyKey) {
-		return purchases.findByUserIdAndIdempotencyKey(userId, idempotencyKey).map(purchase -> {
+		return readOnly.execute(status -> purchases.findByUserIdAndIdempotencyKey(userId, idempotencyKey)).map(purchase -> {
 			if (!organizationId.equals(purchase.getOrganizationId())) {
 				throw new IdempotencyKeyConflictException();
 			}
 			return new PurchaseResult(mapper.toResponse(purchase), false);
 		});
+	}
+
+	private static boolean isKeyViolation(DataIntegrityViolationException ex) {
+		return ex.getMessage() != null && ex.getMessage().contains("pedido_credito_idempotencia_uk");
 	}
 
 	/** TODO CRE-04: com o provedor real, chamar o gateway depois do commit e com timeout. */

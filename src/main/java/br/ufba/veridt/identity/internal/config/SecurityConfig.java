@@ -30,6 +30,7 @@ import org.springframework.security.web.csrf.CsrfLogoutHandler;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import br.ufba.veridt.identity.MembershipProvider;
+import br.ufba.veridt.shared.tenancy.TenancyProperties;
 
 /**
  * Nega tudo por padrão e libera só o health check e as rotas públicas de autenticação. Login e logout ficam no
@@ -37,7 +38,7 @@ import br.ufba.veridt.identity.MembershipProvider;
  * {@code XSRF-TOKEN} lido pelo frontend e devolvido no cabeçalho {@code X-XSRF-TOKEN}.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(IdentityProperties.class)
+@EnableConfigurationProperties({ IdentityProperties.class, TenancyProperties.class })
 public class SecurityConfig {
 
 	// Argon2id com a configuração mínima recomendada pelo OWASP: 19 MiB e 2 iterações.

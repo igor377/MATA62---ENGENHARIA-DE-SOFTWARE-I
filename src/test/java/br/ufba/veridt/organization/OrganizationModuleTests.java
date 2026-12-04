@@ -13,8 +13,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +31,7 @@ import br.ufba.veridt.organization.internal.domain.Organization;
 import br.ufba.veridt.organization.internal.domain.OrganizationType;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Role;
+import br.ufba.veridt.shared.tenancy.TenantDatabase;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.exception.OrganizationNotFoundException;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
@@ -38,7 +41,7 @@ import br.ufba.veridt.shared.audit.AuditRepository;
 
 @ApplicationModuleTest
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class })
+@Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class, TenantDatabase.class })
 class OrganizationModuleTests {
 
 	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
@@ -48,15 +51,18 @@ class OrganizationModuleTests {
 	private final MembershipRepository memberships;
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate transaction;
+	/** Transação do dono, que grava sem passar pelo RLS: os triggers são os mesmos para qualquer usuário. */
+	private final TransactionTemplate dono;
 	private final ApplicationEventPublisher events;
 	private final MembershipService membershipService;
 
-	OrganizationModuleTests(OrganizationRepository organizations, MembershipRepository memberships, JdbcTemplate jdbc,
-			TransactionTemplate transaction, ApplicationEventPublisher events, MembershipService membershipService) {
+	OrganizationModuleTests(OrganizationRepository organizations, MembershipRepository memberships,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc, TransactionTemplate transaction, ApplicationEventPublisher events, MembershipService membershipService) {
 		this.organizations = organizations;
 		this.memberships = memberships;
 		this.jdbc = jdbc;
 		this.transaction = transaction;
+		this.dono = TestcontainersConfiguration.transacaoDoDono(jdbc);
 		this.events = events;
 		this.membershipService = membershipService;
 	}
@@ -68,7 +74,7 @@ class OrganizationModuleTests {
 		UUID ana = usuario();
 		transaction.executeWithoutResult(status -> events.publishEvent(new UserRegistered(ana)));
 		UUID pessoal = organizations.findByPersonalUserId(ana).orElseThrow().getId();
-		UUID escritorio = transaction.execute(status -> {
+		UUID escritorio = dono.execute(status -> {
 			UUID id = escritorio();
 			membro(id, usuario(), "ADMINISTRADOR");
 			membro(id, ana, "CONSULTA");
@@ -90,7 +96,7 @@ class OrganizationModuleTests {
 	@Test
 	void escolherOrganizacaoDaQualNaoEMembroOuIdInvalidoNaoEncontra() {
 		UUID ana = usuario();
-		UUID escritorio = transaction.execute(status -> {
+		UUID escritorio = dono.execute(status -> {
 			UUID id = escritorio();
 			membro(id, usuario(), "ADMINISTRADOR");
 			return id;
@@ -113,7 +119,7 @@ class OrganizationModuleTests {
 
 		Organization pessoal = organizations.findByPersonalUserId(ana).orElseThrow();
 		assertThat(pessoal.getType()).isEqualTo(OrganizationType.PESSOAL);
-		assertThat(memberships.findByUserId(ana)).singleElement().satisfies(membro -> {
+		assertThat(naOrganizacao(pessoal.getId(), () -> memberships.findByUserId(ana))).singleElement().satisfies(membro -> {
 			assertThat(membro.getOrganizationId()).isEqualTo(pessoal.getId());
 			assertThat(membro.getRole()).isEqualTo(Role.ADMINISTRADOR);
 		});
@@ -132,7 +138,9 @@ class OrganizationModuleTests {
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE usuario_pessoal_id = ?", Integer.class,
 				ana))
 			.isEqualTo(1);
-		assertThat(memberships.findByUserId(ana)).hasSize(1);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM membro_organizacao WHERE usuario_id = ?", Integer.class,
+				ana))
+			.isEqualTo(1);
 	}
 
 	@Test
@@ -142,9 +150,9 @@ class OrganizationModuleTests {
 		UUID antigo1 = usuario();
 		UUID antigo2 = usuario();
 
-		Integer criadas = transaction
+		Integer criadas = dono
 			.execute(status -> jdbc.queryForObject("SELECT criar_organizacoes_pessoais_pendentes()", Integer.class));
-		Integer deNovo = transaction
+		Integer deNovo = dono
 			.execute(status -> jdbc.queryForObject("SELECT criar_organizacoes_pessoais_pendentes()", Integer.class));
 
 		// Outros testes da classe podem ter deixado usuários sem organização: conta-se ao menos os dois antigos.
@@ -154,8 +162,9 @@ class OrganizationModuleTests {
 			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE usuario_pessoal_id = ?",
 					Integer.class, usuario))
 				.isEqualTo(1);
-			assertThat(memberships.findByUserId(usuario)).singleElement()
-				.satisfies(membro -> assertThat(membro.getRole()).isEqualTo(Role.ADMINISTRADOR));
+			assertThat(jdbc.queryForList("SELECT papel FROM membro_organizacao WHERE usuario_id = ?", String.class,
+					usuario))
+				.containsExactly("ADMINISTRADOR");
 		}
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM usuario u WHERE NOT EXISTS "
 				+ "(SELECT 1 FROM organizacao o WHERE o.usuario_pessoal_id = u.id)", Integer.class))
@@ -168,10 +177,10 @@ class OrganizationModuleTests {
 		UUID bruno = usuario();
 		Organization escritorio = Organization.shared(OrganizationType.ESCRITORIO, "Souza Advogados", Instant.now());
 
-		transaction.executeWithoutResult(status -> {
+		naOrganizacao(escritorio.getId(), () -> {
 			organizations.save(escritorio);
 			memberships.save(new Membership(escritorio.getId(), ana, Role.ADMINISTRADOR, Instant.now()));
-			memberships.save(new Membership(escritorio.getId(), bruno, Role.CONSULTA, Instant.now()));
+			return memberships.save(new Membership(escritorio.getId(), bruno, Role.CONSULTA, Instant.now()));
 		});
 
 		assertThat(organizations.findById(escritorio.getId())).get()
@@ -180,7 +189,7 @@ class OrganizationModuleTests {
 				assertThat(org.getName()).isEqualTo("Souza Advogados");
 				assertThat(org.getPersonalUserId()).isNull();
 			});
-		assertThat(memberships.findByUserId(bruno)).singleElement()
+		assertThat(naOrganizacao(escritorio.getId(), () -> memberships.findByUserId(bruno))).singleElement()
 			.satisfies(membro -> assertThat(membro.getRole()).isEqualTo(Role.CONSULTA));
 	}
 
@@ -189,9 +198,9 @@ class OrganizationModuleTests {
 		UUID ana = usuario();
 		Organization pessoal = Organization.personal(ana, Instant.now());
 
-		transaction.executeWithoutResult(status -> {
+		naOrganizacao(pessoal.getId(), () -> {
 			organizations.save(pessoal);
-			memberships.save(new Membership(pessoal.getId(), ana, Role.ADMINISTRADOR, Instant.now()));
+			return memberships.save(new Membership(pessoal.getId(), ana, Role.ADMINISTRADOR, Instant.now()));
 		});
 
 		assertThat(organizations.findByPersonalUserId(ana)).get()
@@ -202,11 +211,11 @@ class OrganizationModuleTests {
 	void organizacaoSemAdministradorERecusadaNoCommit() {
 		UUID ana = usuario();
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> {
 			UUID org = escritorio();
 			membro(org, ana, "REGISTRADOR");
 		})).hasStackTraceContaining(SEM_ADMINISTRADOR);
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> escritorio()))
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> escritorio()))
 			.hasStackTraceContaining(SEM_ADMINISTRADOR);
 	}
 
@@ -214,22 +223,22 @@ class OrganizationModuleTests {
 	void ultimoAdministradorNaoPodeSerRebaixadoNemRemovido() {
 		UUID ana = usuario();
 		UUID bruno = usuario();
-		UUID org = transaction.execute(status -> {
+		UUID org = dono.execute(status -> {
 			UUID id = escritorio();
 			membro(id, ana, "ADMINISTRADOR");
 			membro(id, bruno, "REGISTRADOR");
 			return id;
 		});
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> jdbc.update(
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> jdbc.update(
 				"UPDATE membro_organizacao SET papel = 'CONSULTA' WHERE organizacao_id = ? AND usuario_id = ?", org, ana)))
 			.hasStackTraceContaining(SEM_ADMINISTRADOR);
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> jdbc
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> jdbc
 			.update("DELETE FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?", org, ana)))
 			.hasStackTraceContaining(SEM_ADMINISTRADOR);
 
 		// Promover outro antes de rebaixar funciona.
-		transaction.executeWithoutResult(status -> {
+		dono.executeWithoutResult(status -> {
 			jdbc.update("UPDATE membro_organizacao SET papel = 'ADMINISTRADOR' WHERE usuario_id = ?", bruno);
 			jdbc.update("UPDATE membro_organizacao SET papel = 'CONSULTA' WHERE usuario_id = ?", ana);
 		});
@@ -239,7 +248,7 @@ class OrganizationModuleTests {
 	void remocoesConcorrentesDeAdministradoresNaoDeixamAOrganizacaoSemNenhum() throws Exception {
 		UUID ana = usuario();
 		UUID bruno = usuario();
-		UUID org = transaction.execute(status -> {
+		UUID org = dono.execute(status -> {
 			UUID id = escritorio();
 			membro(id, ana, "ADMINISTRADOR");
 			membro(id, bruno, "ADMINISTRADOR");
@@ -251,7 +260,7 @@ class OrganizationModuleTests {
 		List<Future<?>> tarefas = new ArrayList<>();
 		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
 			for (UUID usuario : List.of(ana, bruno)) {
-				tarefas.add(executor.submit(() -> transaction.executeWithoutResult(status -> {
+				tarefas.add(executor.submit(() -> dono.executeWithoutResult(status -> {
 					jdbc.update("DELETE FROM membro_organizacao WHERE organizacao_id = ? AND usuario_id = ?", org,
 							usuario);
 					aguardar(ambasApagaram);
@@ -279,19 +288,19 @@ class OrganizationModuleTests {
 	void organizacaoPessoalRecusaOutroMembroOutroDonoEOutroPapel() {
 		UUID ana = usuario();
 		UUID bruno = usuario();
-		UUID org = transaction.execute(status -> {
+		UUID org = dono.execute(status -> {
 			UUID id = pessoal(ana);
 			membro(id, ana, "ADMINISTRADOR");
 			return id;
 		});
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(org, bruno, "CONSULTA")))
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> membro(org, bruno, "CONSULTA")))
 			.hasStackTraceContaining(PESSOAL_INVALIDA);
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> {
 			UUID id = pessoal(bruno);
 			membro(id, ana, "ADMINISTRADOR");
 		})).hasStackTraceContaining(PESSOAL_INVALIDA);
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> {
 			UUID outro = usuario();
 			UUID id = pessoal(outro);
 			membro(id, outro, "ADMINISTRADOR");
@@ -302,9 +311,9 @@ class OrganizationModuleTests {
 	@Test
 	void usuarioTemUmaUnicaOrganizacaoPessoal() {
 		UUID ana = usuario();
-		transaction.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR"));
+		dono.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR"));
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR")))
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> membro(pessoal(ana), ana, "ADMINISTRADOR")))
 			.hasStackTraceContaining("organizacao_usuario_pessoal_uk");
 	}
 
@@ -312,7 +321,7 @@ class OrganizationModuleTests {
 	void tipoEDonoDaOrganizacaoEUsuarioDoMembroNaoMudam() {
 		UUID ana = usuario();
 		UUID bruno = usuario();
-		UUID org = transaction.execute(status -> {
+		UUID org = dono.execute(status -> {
 			UUID id = escritorio();
 			membro(id, ana, "ADMINISTRADOR");
 			return id;
@@ -330,7 +339,7 @@ class OrganizationModuleTests {
 	void mesmoUsuarioNaoEntraDuasVezesNaMesmaOrganizacao() {
 		UUID ana = usuario();
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> {
 			UUID id = escritorio();
 			membro(id, ana, "ADMINISTRADOR");
 			membro(id, ana, "CONSULTA");
@@ -341,7 +350,7 @@ class OrganizationModuleTests {
 	void papelOuTipoDesconhecidoERecusado() {
 		UUID ana = usuario();
 
-		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> membro(escritorio(), ana, "DONO")))
+		assertThatThrownBy(() -> dono.executeWithoutResult(status -> membro(escritorio(), ana, "DONO")))
 			.hasStackTraceContaining("membro_organizacao_papel_ck");
 		assertThatThrownBy(() -> jdbc.update(
 				"INSERT INTO organizacao (id, tipo, nome, criado_em) VALUES (?, 'EMPRESA', 'X', now())",
@@ -352,13 +361,13 @@ class OrganizationModuleTests {
 	@Test
 	void apagarUsuarioNaoConfirmadoLevaAOrganizacaoPessoal() {
 		UUID ana = usuario();
-		UUID org = transaction.execute(status -> {
+		UUID org = dono.execute(status -> {
 			UUID id = pessoal(ana);
 			membro(id, ana, "ADMINISTRADOR");
 			return id;
 		});
 
-		transaction.executeWithoutResult(status -> jdbc.update("DELETE FROM usuario WHERE id = ?", ana));
+		dono.executeWithoutResult(status -> jdbc.update("DELETE FROM usuario WHERE id = ?", ana));
 
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE id = ?", Integer.class, org)).isZero();
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM membro_organizacao WHERE organizacao_id = ?",
@@ -391,6 +400,15 @@ class OrganizationModuleTests {
 	private void membro(UUID organizacao, UUID usuario, String papel) {
 		jdbc.update("INSERT INTO membro_organizacao (id, organizacao_id, usuario_id, papel, entrou_em) "
 				+ "VALUES (?, ?, ?, ?, now())", UUID.randomUUID(), organizacao, usuario, papel);
+	}
+
+	/**
+	 * Numa transação com a organização definida: o RLS só mostra e só aceita membros dela. Consultas derivadas dos
+	 * repositórios não abrem transação sozinhas.
+	 */
+	private <T> T naOrganizacao(UUID organizacao, Supplier<T> tarefa) {
+		return OrganizationContext.callAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+				() -> transaction.execute(status -> tarefa.get()));
 	}
 
 	private static void aguardar(CyclicBarrier barreira) {

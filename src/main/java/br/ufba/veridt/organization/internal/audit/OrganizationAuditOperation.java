@@ -6,6 +6,7 @@ import br.ufba.veridt.shared.audit.AuditOperation;
 public enum OrganizationAuditOperation implements AuditOperation {
 
 	ORGANIZACAO_PESSOAL_CRIADA,
-	TROCA_ORGANIZACAO_ATIVA
+	TROCA_ORGANIZACAO_ATIVA,
+	INSTALACAO_CONFIGURADA
 
 }

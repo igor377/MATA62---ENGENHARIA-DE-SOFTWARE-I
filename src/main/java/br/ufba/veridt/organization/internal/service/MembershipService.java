@@ -18,6 +18,7 @@ import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.MembershipView;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
+import br.ufba.veridt.shared.tenancy.TenantDatabase;
 
 /**
  * Participações do usuário e organização ativa (ADR-0003). Implementa a interface que o {@code identity} usa no login,
@@ -29,17 +30,22 @@ public class MembershipService implements MembershipProvider {
 	private final MembershipRepository memberships;
 	private final OrganizationMapper mapper;
 	private final AuditLog auditLog;
+	private final TenantDatabase tenantDatabase;
 
-	public MembershipService(MembershipRepository memberships, OrganizationMapper mapper, AuditLog auditLog) {
+	public MembershipService(MembershipRepository memberships, OrganizationMapper mapper, AuditLog auditLog,
+			TenantDatabase tenantDatabase) {
 		this.memberships = memberships;
 		this.mapper = mapper;
 		this.auditLog = auditLog;
+		this.tenantDatabase = tenantDatabase;
 	}
 
 	/** A última organização escolhida ou, se o usuário nunca escolheu, a pessoal. */
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<OrganizationContext> defaultOrganization(UUID userId) {
+		// No login ainda não há organização: o RLS deixa o usuário ver as próprias participações.
+		tenantDatabase.useUser(userId);
 		List<MembershipView> views = memberships.findViewsByUserId(userId);
 		Optional<MembershipView> chosen = views.stream().filter(view -> view.membership().getSelectedAt() != null)
 			.findFirst()
@@ -50,6 +56,7 @@ public class MembershipService implements MembershipProvider {
 
 	@Transactional(readOnly = true)
 	public List<OrganizationSummaryResponse> list(UUID userId, UUID activeOrganizationId) {
+		tenantDatabase.useUser(userId);
 		return memberships.findViewsByUserId(userId).stream()
 			.map(view -> mapper.toSummary(view, activeOrganizationId))
 			.toList();
@@ -62,8 +69,11 @@ public class MembershipService implements MembershipProvider {
 	@Transactional
 	public OrganizationContext select(UUID userId, String organizationId) {
 		UUID id = parse(organizationId);
+		tenantDatabase.useUser(userId);
 		Membership membership = memberships.findByOrganizationIdAndUserId(id, userId)
 			.orElseThrow(OrganizationNotFoundException::new);
+		// O RLS só deixa alterar membros da organização definida: a de destino, cuja participação já foi conferida.
+		tenantDatabase.useOrganization(id);
 		membership.select(Instant.now());
 		auditLog.recordSuccess(OrganizationAuditOperation.TROCA_ORGANIZACAO_ATIVA, userId, id);
 		return new OrganizationContext(id, membership.getRole());

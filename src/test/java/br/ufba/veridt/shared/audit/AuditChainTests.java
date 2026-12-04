@@ -13,11 +13,11 @@ import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestConstructor;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import br.ufba.veridt.TestcontainersConfiguration;
@@ -40,12 +40,13 @@ class AuditChainTests {
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate transaction;
 
-	AuditChainTests(AuditLog auditLog, AuditChainVerifier verifier, JdbcTemplate jdbc,
-			PlatformTransactionManager transactionManager) {
+	/** O dono altera a tabela: o usuário da aplicação não desliga triggers nem altera a auditoria. */
+	AuditChainTests(AuditLog auditLog, AuditChainVerifier verifier,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.auditLog = auditLog;
 		this.verifier = verifier;
 		this.jdbc = jdbc;
-		this.transaction = new TransactionTemplate(transactionManager);
+		this.transaction = TestcontainersConfiguration.transacaoDoDono(jdbc);
 	}
 
 	@AfterEach

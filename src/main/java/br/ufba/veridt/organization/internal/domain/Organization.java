@@ -40,7 +40,11 @@ public class Organization {
 	}
 
 	private Organization(OrganizationType type, String name, UUID personalUserId, Instant now) {
-		this.id = UUID.randomUUID();
+		this(UUID.randomUUID(), type, name, personalUserId, now);
+	}
+
+	private Organization(UUID id, OrganizationType type, String name, UUID personalUserId, Instant now) {
+		this.id = Objects.requireNonNull(id);
 		this.type = type;
 		this.name = name;
 		this.personalUserId = personalUserId;
@@ -58,6 +62,17 @@ public class Organization {
 			throw new IllegalArgumentException("Use Organization.personal para a organização pessoal");
 		}
 		return new Organization(type, Objects.requireNonNull(name), null, now);
+	}
+
+	/**
+	 * A organização de uma instalação dedicada (TEN-09), com o ID fixo da configuração. Só ela pode ser instituição
+	 * pública; o banco confere (V15).
+	 */
+	public static Organization installation(UUID id, OrganizationType type, String name, Instant now) {
+		if (type == OrganizationType.PESSOAL) {
+			throw new IllegalArgumentException("A organização da instalação não é pessoal");
+		}
+		return new Organization(id, type, Objects.requireNonNull(name), null, now);
 	}
 
 	public UUID getId() {

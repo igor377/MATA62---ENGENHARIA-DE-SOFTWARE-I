@@ -7,12 +7,12 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestConstructor;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import br.ufba.veridt.TestcontainersConfiguration;
@@ -31,9 +31,10 @@ class ResourceOwnershipMigrationTests {
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate transaction;
 
-	ResourceOwnershipMigrationTests(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+	/** Como na migration, a função roda com o dono: só ele altera as linhas de todas as organizações e os triggers. */
+	ResourceOwnershipMigrationTests(@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.jdbc = jdbc;
-		this.transaction = new TransactionTemplate(transactionManager);
+		this.transaction = TestcontainersConfiguration.transacaoDoDono(jdbc);
 	}
 
 	@Test

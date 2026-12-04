@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -30,13 +31,17 @@ class AuditLogTests {
 
 	private final AuditLog auditLog;
 	private final JdbcTemplate jdbc;
+	/** O dono passa pelas permissões: só o trigger o impede de alterar a auditoria. */
+	private final JdbcTemplate dono;
 	private final TransactionTemplate transaction;
 
 	private OffsetDateTime inicio;
 
-	AuditLogTests(AuditLog auditLog, JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+	AuditLogTests(AuditLog auditLog, JdbcTemplate jdbc,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate dono, PlatformTransactionManager transactionManager) {
 		this.auditLog = auditLog;
 		this.jdbc = jdbc;
+		this.dono = dono;
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
@@ -64,11 +69,11 @@ class AuditLogTests {
 		UUID usuario = UUID.randomUUID();
 		auditLog.recordSuccess(TestOperation.TESTE_AUDITORIA, usuario);
 
-		assertThatThrownBy(() -> jdbc.update("UPDATE auditoria SET resultado = 'FALHA' WHERE usuario_id = ?", usuario))
+		assertThatThrownBy(() -> dono.update("UPDATE auditoria SET resultado = 'FALHA' WHERE usuario_id = ?", usuario))
 			.isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> jdbc.update("DELETE FROM auditoria WHERE usuario_id = ?", usuario))
+		assertThatThrownBy(() -> dono.update("DELETE FROM auditoria WHERE usuario_id = ?", usuario))
 			.isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> jdbc.execute("TRUNCATE auditoria"))
+		assertThatThrownBy(() -> dono.execute("TRUNCATE auditoria"))
 			.isInstanceOf(DataIntegrityViolationException.class);
 		assertThat(registros(usuario)).isEqualTo(1);
 	}

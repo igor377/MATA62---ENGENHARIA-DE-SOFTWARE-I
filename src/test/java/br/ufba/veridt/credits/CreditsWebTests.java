@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -53,7 +54,7 @@ class CreditsWebTests {
 	private UUID ana;
 	private UUID bruno;
 
-	CreditsWebTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc, TenancyTestData.OrganizacoesDeTeste organizacoes) {
+	CreditsWebTests(MockMvc mvc, JsonMapper json, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc, TenancyTestData.OrganizacoesDeTeste organizacoes) {
 		this.mvc = mvc;
 		this.json = json;
 		this.jdbc = jdbc;
