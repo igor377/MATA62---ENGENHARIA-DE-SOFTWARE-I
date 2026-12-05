@@ -59,6 +59,15 @@ public final class TenancyTestData {
 			return UUID.nameUUIDFromBytes(userId.toString().getBytes());
 		}
 
+		/** Cabeçalho da ORG-09 com a organização ativa do usuário, como a tela enviaria numa escrita. */
+		public RequestPostProcessor naTela(UUID userId) {
+			return request -> {
+				request.addHeader(PermissionInterceptor.ORGANIZATION_HEADER,
+						defaultOrganization(userId).orElseThrow().organizationId().toString());
+				return request;
+			};
+		}
+
 		@Override
 		public Optional<OrganizationContext> defaultOrganization(UUID userId) {
 			return Optional.of(definidas.getOrDefault(userId, new OrganizationContext(propria(userId), Role.ADMINISTRADOR)));

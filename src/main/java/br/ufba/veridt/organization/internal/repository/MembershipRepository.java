@@ -9,12 +9,17 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import br.ufba.veridt.organization.internal.domain.Membership;
+import br.ufba.veridt.shared.tenancy.Role;
 
 public interface MembershipRepository extends JpaRepository<Membership, UUID> {
 
 	List<Membership> findByUserId(UUID userId);
 
 	Optional<Membership> findByOrganizationIdAndUserId(UUID organizationId, UUID userId);
+
+	List<Membership> findByOrganizationIdOrderByJoinedAtAscIdAsc(UUID organizationId);
+
+	long countByOrganizationIdAndRole(UUID organizationId, Role role);
 
 	/** Organizações do usuário, da escolhida por último para a mais antiga; as nunca escolhidas vão para o fim. */
 	@Query("""

@@ -6,6 +6,7 @@ import br.ufba.veridt.shared.audit.AuditOperation;
 public enum IdentityAuditOperation implements AuditOperation {
 
 	CADASTRO,
+	CADASTRO_POR_CONVITE,
 	LOGIN,
 	LOGOUT,
 	REDEFINICAO_SENHA,

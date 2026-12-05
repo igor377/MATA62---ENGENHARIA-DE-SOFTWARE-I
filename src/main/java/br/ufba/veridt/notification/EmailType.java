@@ -10,7 +10,9 @@ public enum EmailType {
 	CONFIRMACAO_EMAIL("Confirme seu e-mail", List.of("nome", "link", "validadeHoras"), true),
 	COMPRA_CONFIRMADA("Compra de créditos confirmada", List.of("nome", "pacote", "creditos", "valor"), false),
 	GRAVACAO_CONCLUIDA("Gravação concluída", List.of("titulo", "url", "registroId", "concluidoEm"), false),
-	CAPTURA_CONCLUIDA("Captura de tela concluída", List.of("titulo", "url", "registroId", "concluidoEm"), false);
+	CAPTURA_CONCLUIDA("Captura de tela concluída", List.of("titulo", "url", "registroId", "concluidoEm"), false),
+	CONVITE_ORGANIZACAO("Convite para uma organização no Veridt", List.of("organizacao", "papel", "link", "validadeDias"),
+			true);
 
 	private final String subject;
 	private final List<String> requiredParameters;

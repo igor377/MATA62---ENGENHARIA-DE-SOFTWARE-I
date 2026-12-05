@@ -87,7 +87,8 @@ public class SecurityConfig {
 		http.authorizeHttpRequests(auth -> auth
 			.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 			.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
-			.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/password-reset",
+			.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/register/invitation",
+					"/api/auth/password-reset",
 					"/api/auth/password-reset/confirm", "/api/auth/email-confirmation/confirm",
 					"/api/auth/email-confirmation/resend")
 			.permitAll()

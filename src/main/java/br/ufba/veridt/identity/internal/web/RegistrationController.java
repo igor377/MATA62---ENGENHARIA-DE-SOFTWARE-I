@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import br.ufba.veridt.identity.internal.dto.RegisterByInvitationRequest;
 import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
 import br.ufba.veridt.identity.internal.dto.UserResponse;
 import br.ufba.veridt.identity.internal.service.RegistrationService;
@@ -28,6 +29,13 @@ public class RegistrationController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public UserResponse register(@Valid @RequestBody RegisterUserRequest request) {
 		return registrationService.register(request);
+	}
+
+	/** Cadastro pelo link de um convite de organização (ORG-05); é o único caminho na instalação dedicada (P21). */
+	@PostMapping("/invitation")
+	@ResponseStatus(HttpStatus.CREATED)
+	public UserResponse registerByInvitation(@Valid @RequestBody RegisterByInvitationRequest request) {
+		return registrationService.registerByInvitation(request);
 	}
 
 }

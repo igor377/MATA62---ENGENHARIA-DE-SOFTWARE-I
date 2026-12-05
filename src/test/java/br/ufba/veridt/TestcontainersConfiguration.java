@@ -1,10 +1,13 @@
 package br.ufba.veridt;
 
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 
 import javax.sql.DataSource;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.boot.flyway.autoconfigure.FlywayConnectionDetails;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -65,6 +68,19 @@ public class TestcontainersConfiguration {
 				return started(postgres).getJdbcUrl();
 			}
 
+		};
+	}
+
+	/**
+	 * As migrations concedem as permissões ao usuário que o container cria ({@value #APP_USER}), não ao
+	 * {@code APP_DB_USER} do {@code .env}, que o {@code application.properties} importa quando ele existe.
+	 */
+	@Bean
+	FlywayConfigurationCustomizer usuarioDaAplicacaoNasMigrations() {
+		return configuration -> {
+			Map<String, String> placeholders = new HashMap<>(configuration.getPlaceholders());
+			placeholders.put("usuario_aplicacao", APP_USER);
+			configuration.placeholders(placeholders);
 		};
 	}
 

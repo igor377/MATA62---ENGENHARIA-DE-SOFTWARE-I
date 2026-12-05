@@ -1,7 +1,11 @@
 package br.ufba.veridt.identity.internal.service;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -9,11 +13,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import br.ufba.veridt.identity.InvitationRedeemer;
 import br.ufba.veridt.identity.UserRegistered;
 import br.ufba.veridt.identity.internal.audit.IdentityAuditOperation;
 import br.ufba.veridt.identity.internal.domain.OabRegistration;
 import br.ufba.veridt.identity.internal.domain.User;
 import br.ufba.veridt.identity.internal.dto.OabRegistrationRequest;
+import br.ufba.veridt.identity.internal.dto.RegisterByInvitationRequest;
 import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
 import br.ufba.veridt.identity.internal.dto.UserResponse;
 import br.ufba.veridt.identity.internal.exception.CpfAlreadyRegisteredException;
@@ -45,11 +51,12 @@ public class RegistrationService {
 	private final ApplicationEventPublisher events;
 	private final AuditLog auditLog;
 	private final TenancyProperties tenancy;
+	private final ObjectProvider<InvitationRedeemer> invitations;
 
 	public RegistrationService(UserRepository users, OabRegistrationRepository oabRegistrations, UserMapper mapper,
 			PasswordEncoder passwordEncoder, RegistrationConstraintTranslator constraintTranslator,
 			EmailConfirmationService emailConfirmation, ApplicationEventPublisher events, AuditLog auditLog,
-			TenancyProperties tenancy) {
+			TenancyProperties tenancy, ObjectProvider<InvitationRedeemer> invitations) {
 		this.users = users;
 		this.oabRegistrations = oabRegistrations;
 		this.mapper = mapper;
@@ -59,6 +66,7 @@ public class RegistrationService {
 		this.events = events;
 		this.auditLog = auditLog;
 		this.tenancy = tenancy;
+		this.invitations = invitations;
 	}
 
 	@Transactional
@@ -67,18 +75,47 @@ public class RegistrationService {
 		if (tenancy.dedicated()) {
 			throw new RegistrationByInvitationOnlyException();
 		}
+		return create(request, null);
+	}
+
+	/**
+	 * Cadastro pelo link de um convite (ORG-05, P21), também na instalação dedicada. A conta recebe o e-mail do convite
+	 * já confirmado e entra na organização que convidou, na mesma transação: convite inválido desfaz o cadastro.
+	 */
+	@Transactional
+	public UserResponse registerByInvitation(@Valid RegisterByInvitationRequest request) {
+		InvitationRedeemer redeemer = invitations.getIfAvailable();
+		if (redeemer == null) {
+			throw new IllegalStateException("Nenhum módulo trata convites");
+		}
+		String email = redeemer.emailFor(request.token());
+		return create(request.withEmail(email), userId -> redeemer.redeem(request.token(), userId));
+	}
+
+	/** @param invitation nulo no cadastro aberto; no convite, cria o membro depois da conta */
+	private UserResponse create(RegisterUserRequest request, Consumer<UUID> invitation) {
 		List<OabRegistrationRequest> requestedOab = request.oabRegistrations() == null ? List.of()
 				: request.oabRegistrations();
 		assertAvailable(request, requestedOab);
 		User user = mapper.toEntity(request, passwordEncoder.encode(request.password()));
+		if (invitation != null) {
+			// O token do convite chegou a este e-mail: o endereço já está provado.
+			user.confirmEmail(Instant.now());
+		}
 		try {
 			users.saveAndFlush(user);
 			List<OabRegistration> saved = oabRegistrations
 				.saveAllAndFlush(mapper.toOabRegistrations(requestedOab, user.getId()));
 			// Síncrono: a organização pessoal (ADR-0003) é gravada nesta mesma transação.
 			events.publishEvent(new UserRegistered(user.getId()));
-			emailConfirmation.issue(user);
-			auditLog.recordSuccess(IdentityAuditOperation.CADASTRO, user.getId());
+			if (invitation == null) {
+				emailConfirmation.issue(user);
+				auditLog.recordSuccess(IdentityAuditOperation.CADASTRO, user.getId());
+			}
+			else {
+				invitation.accept(user.getId());
+				auditLog.recordSuccess(IdentityAuditOperation.CADASTRO_POR_CONVITE, user.getId());
+			}
 			return mapper.toResponse(user, saved);
 		}
 		catch (DataIntegrityViolationException ex) {

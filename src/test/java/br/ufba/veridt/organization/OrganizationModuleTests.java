@@ -22,10 +22,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.TestConstructor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.identity.UserDirectory;
 import br.ufba.veridt.identity.UserRegistered;
+import br.ufba.veridt.identity.UserSessions;
 import br.ufba.veridt.organization.internal.domain.Membership;
 import br.ufba.veridt.organization.internal.domain.Organization;
 import br.ufba.veridt.organization.internal.domain.OrganizationType;
@@ -43,6 +46,13 @@ import br.ufba.veridt.shared.audit.AuditRepository;
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class, TenantDatabase.class })
 class OrganizationModuleTests {
+
+	/** Usados pela gestão de membros e convites, testada com o {@code identity} de verdade nos testes de rota. */
+	@MockitoBean
+	private UserDirectory userDirectory;
+
+	@MockitoBean
+	private UserSessions userSessions;
 
 	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
 	private static final String PESSOAL_INVALIDA = "Organização pessoal deve ter só o dono";

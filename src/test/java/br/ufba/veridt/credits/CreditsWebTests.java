@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.json.JsonMapper;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.PermissionInterceptor;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyTestData;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
@@ -130,9 +131,28 @@ class CreditsWebTests {
 			.andExpect(jsonPath("$.id").value(id));
 	}
 
+	/** ORG-09: a escrita traz a organização da tela; sem ela, ou com outra, nada é gravado. */
+	@Test
+	void compraSemOrganizacaoDaTelaOuComOutraRetorna409() throws Exception {
+		for (String tela : new String[] { null, UUID.randomUUID().toString(), "nao-e-uuid" }) {
+			MockHttpServletRequestBuilder request = post(COMPRAS).with(logado(ana))
+				.with(CreditsTestData.csrfDaSpa())
+				.header("Idempotency-Key", CreditsTestData.chave())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(json.writeValueAsString(CreditsTestData.compra("BASICO", PaymentMethod.PIX)));
+			if (tela != null) {
+				request.header(PermissionInterceptor.ORGANIZATION_HEADER, tela);
+			}
+			mvc.perform(request)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("ORGANIZACAO_ATIVA_ALTERADA"));
+		}
+		mvc.perform(get("/api/credits/payments").with(logado(ana))).andExpect(jsonPath("$.totalElements").value(0));
+	}
+
 	@Test
 	void compraSemChaveDeIdempotenciaRetorna400() throws Exception {
-		mvc.perform(post(COMPRAS).with(logado(ana)).with(CreditsTestData.csrfDaSpa())
+		mvc.perform(post(COMPRAS).with(logado(ana)).with(CreditsTestData.csrfDaSpa()).with(organizacoes.naTela(ana))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(CreditsTestData.compra("BASICO", PaymentMethod.PIX))))
 			.andExpect(status().isBadRequest());
@@ -249,6 +269,7 @@ class CreditsWebTests {
 	private ResultActions comprar(UUID usuario, String chave, Object corpo) throws Exception {
 		MockHttpServletRequestBuilder request = post(COMPRAS).with(logado(usuario))
 			.with(CreditsTestData.csrfDaSpa())
+			.with(organizacoes.naTela(usuario))
 			.header("Idempotency-Key", chave)
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(corpo));
@@ -258,6 +279,7 @@ class CreditsWebTests {
 	private ResultActions simular(UUID usuario, String id, boolean aprovado) throws Exception {
 		return mvc.perform(post("/api/credits/payments/" + id + "/simulation").with(logado(usuario))
 			.with(CreditsTestData.csrfDaSpa())
+			.with(organizacoes.naTela(usuario))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(json.writeValueAsString(Map.of("approved", aprovado))));
 	}
