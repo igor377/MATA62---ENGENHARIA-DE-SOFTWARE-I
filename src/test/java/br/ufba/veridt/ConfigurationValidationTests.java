@@ -7,6 +7,10 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
+import br.ufba.veridt.capture.internal.config.CaptureConfig;
+import br.ufba.veridt.capture.internal.engine.CaptureEngine;
+import br.ufba.veridt.capture.internal.engine.FakeCaptureEngine;
+import br.ufba.veridt.capture.internal.engine.PlaywrightCaptureEngine;
 import br.ufba.veridt.credits.internal.config.CreditsConfig;
 import br.ufba.veridt.shared.tenancy.TenancyMode;
 import br.ufba.veridt.shared.tenancy.TenancyProperties;
@@ -23,6 +27,9 @@ class ConfigurationValidationTests {
 
 	private final ApplicationContextRunner creditos = new ApplicationContextRunner()
 		.withUserConfiguration(CreditsConfig.class);
+
+	private final ApplicationContextRunner captura = new ApplicationContextRunner()
+		.withUserConfiguration(CaptureConfig.class);
 
 	private final ApplicationContextRunner modo = new ApplicationContextRunner()
 		.withUserConfiguration(SoModo.class);
@@ -65,6 +72,39 @@ class ConfigurationValidationTests {
 		modo.withPropertyValues("veridt.tenancy.mode=DEDICATED")
 			.withPropertyValues(INSTALACAO)
 			.run(context -> assertThat(context.getBean(TenancyProperties.class).dedicated()).isTrue());
+	}
+
+	@Test
+	void motorDeCapturaEscolhidoPorPropriedade() {
+		captura.run(context -> assertThat(context.getBean(CaptureEngine.class))
+			.isInstanceOf(PlaywrightCaptureEngine.class));
+		captura.withPropertyValues("veridt.capture.engine=FAKE")
+			.run(context -> assertThat(context.getBean(CaptureEngine.class)).isInstanceOf(FakeCaptureEngine.class));
+	}
+
+	@Test
+	void motorFalsoOuRedeInternaNoModoDedicadoNaoSobe() {
+		captura.withPropertyValues("veridt.capture.engine=FAKE", "veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.capture.engine=fake"));
+		captura.withPropertyValues("veridt.capture.allow-private-networks=true", "veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.capture.allow-private-networks"));
+		captura.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.run(context -> assertThat(context).hasNotFailed());
+	}
+
+	@Test
+	void blocoQueNaoEMultiploDaParteNaoSobe() {
+		captura.withPropertyValues("veridt.capture.block-duration=50s", "veridt.capture.part-duration=30s")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.capture.block-duration"));
 	}
 
 	@Configuration(proxyBeanMethods = false)

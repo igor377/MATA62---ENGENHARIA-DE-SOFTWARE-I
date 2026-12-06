@@ -86,6 +86,8 @@ services:
       dockerfile: Dockerfile
     container_name: veridt_backend
     restart: always
+    # PID 1 recolhe os processos do Chromium que terminam (senao ficam zumbis, um par por captura).
+    init: true
     ports:
       - "8080:8080"
     environment:
@@ -121,6 +123,12 @@ services:
       - AUDIT_VERIFICATION_INTERVAL=${AUDIT_VERIFICATION_INTERVAL:-PT6H}
       - AUDIT_ORIGIN_RETENTION=${AUDIT_ORIGIN_RETENTION:-180d}
       - AUDIT_ORIGIN_RETENTION_INTERVAL=${AUDIT_ORIGIN_RETENTION_INTERVAL:-PT24H}
+      # Captura: Chromium do Playwright e ffmpeg vêm na imagem; cada captura simultânea usa um navegador.
+      - CAPTURE_ENGINE=${CAPTURE_ENGINE:-PLAYWRIGHT}
+      - CAPTURE_MAX_CONCURRENT=${CAPTURE_MAX_CONCURRENT:-2}
+      - CAPTURE_MAX_DURATION=${CAPTURE_MAX_DURATION:-1h}
+      - CAPTURE_PAGE_LOAD_TIMEOUT=${CAPTURE_PAGE_LOAD_TIMEOUT:-30s}
+      - CAPTURE_ALLOWED_ORIGINS=${CAPTURE_ALLOWED_ORIGINS:-http://localhost:3000}
       # Modo da instalação (SHARED ou DEDICATED). No dedicado, desligue a simulação de pagamento: a aplicação não sobe.
       - TENANCY_MODE=${TENANCY_MODE:-SHARED}
       - INSTALLATION_ORGANIZATION_ID=${INSTALLATION_ORGANIZATION_ID:-}

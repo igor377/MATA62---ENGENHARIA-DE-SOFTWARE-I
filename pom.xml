@@ -31,6 +31,9 @@
 		<spring-modulith.version>2.1.2</spring-modulith.version>
 		<bouncycastle.version>1.84</bouncycastle.version>
 		<aws-sdk.version>2.57.13</aws-sdk.version>
+		<playwright.version>1.65.2</playwright.version>
+		<!-- Testes que precisam do Chromium do Playwright e do ffmpeg; rode com -Dgroups=navegador -DexcludedGroups=. -->
+		<excludedGroups>navegador</excludedGroups>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -42,6 +45,12 @@
 			<groupId>org.bouncycastle</groupId>
 			<artifactId>bcprov-jdk18on</artifactId>
 			<version>${bouncycastle.version}</version>
+		</dependency>
+		<dependency>
+			<!-- Motor de captura (P2, SPK-01): Chromium headless e screencast pelo CDP. -->
+			<groupId>com.microsoft.playwright</groupId>
+			<artifactId>playwright</artifactId>
+			<version>${playwright.version}</version>
 		</dependency>
 		<dependency>
 			<!-- Armazenamento pela API S3 genérica (P3): SeaweedFS em desenvolvimento, qualquer S3 compatível depois. -->
@@ -220,6 +229,15 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<!-- O Playwright extrai o driver (Node) de dentro deste jar; dentro do jar executável ele não acha. -->
+					<requiresUnpack>
+						<dependency>
+							<groupId>com.microsoft.playwright</groupId>
+							<artifactId>driver-bundle</artifactId>
+						</dependency>
+					</requiresUnpack>
+				</configuration>
 			</plugin>
 		</plugins>
 	</build>
