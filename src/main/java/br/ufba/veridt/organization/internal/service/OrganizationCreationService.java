@@ -17,6 +17,7 @@ import br.ufba.veridt.organization.internal.exception.OrganizationCreationUnavai
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.audit.AuditStream;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyProperties;
 import br.ufba.veridt.shared.tenancy.TenantDatabase;
@@ -58,7 +59,9 @@ public class OrganizationCreationService {
 		// A organização nova não é a ativa: o RLS de membro_organizacao só aceita o membro da organização definida.
 		tenantDatabase.useOrganization(organization.getId());
 		memberships.saveAndFlush(new Membership(organization.getId(), userId, Role.ADMINISTRADOR, now));
-		auditLog.recordSuccess(OrganizationAuditOperation.ORGANIZACAO_CRIADA, userId, organization.getId());
+		// P14/P15: a criação vai para o fluxo da instalação; o da organização nasce com a gênese (V17).
+		auditLog.recordSuccess(AuditStream.installation(), OrganizationAuditOperation.ORGANIZACAO_CRIADA, userId,
+				organization.getId(), null);
 		return new OrganizationSummaryResponse(organization.getId(), organization.getType(), organization.getName(),
 				Role.ADMINISTRADOR, false);
 	}

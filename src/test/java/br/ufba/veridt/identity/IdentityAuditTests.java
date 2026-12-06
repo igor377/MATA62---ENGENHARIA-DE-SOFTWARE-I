@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -54,15 +55,19 @@ class IdentityAuditTests {
 	private final MockMvc mvc;
 	private final JsonMapper json;
 	private final JdbcTemplate jdbc;
+	/** Lê a auditoria ignorando o RLS: desde a V17 o logout vai para o fluxo da organização ativa (AUD-02). */
+	private final JdbcTemplate dono;
 	private final EmailRecorder emails;
 
 	private OffsetDateTime inicio;
 	private UUID ana;
 
-	IdentityAuditTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc, EmailRecorder emails) {
+	IdentityAuditTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate dono, EmailRecorder emails) {
 		this.mvc = mvc;
 		this.json = json;
 		this.jdbc = jdbc;
+		this.dono = dono;
 		this.emails = emails;
 	}
 
@@ -104,7 +109,7 @@ class IdentityAuditTests {
 
 		assertThat(linhas()).endsWith(new Linha(ana, "LOGIN", "FALHA", "CREDENCIAIS_INVALIDAS"),
 				new Linha(null, "LOGIN", "FALHA", "CREDENCIAIS_INVALIDAS"));
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM auditoria WHERE detalhe LIKE '%@%'", Integer.class))
+		assertThat(dono.queryForObject("SELECT COUNT(*) FROM auditoria WHERE detalhe LIKE '%@%'", Integer.class))
 			.isZero();
 	}
 
@@ -124,11 +129,15 @@ class IdentityAuditTests {
 				new Linha(null, "REDEFINICAO_SENHA", "FALHA", "TOKEN_INVALIDO"));
 	}
 
-	/** Só as operações de identidade: o cadastro também audita a organização pessoal criada (ORG-02). */
+	/**
+	 * Só as operações de identidade: o cadastro também cria a organização pessoal (ORG-02), auditada, e a gênese do
+	 * fluxo dela (AUD-02).
+	 */
 	private List<Linha> linhas() {
-		return jdbc.query("SELECT usuario_id, operacao, resultado, detalhe FROM auditoria WHERE ocorrido_em >= ? "
-				+ "AND operacao <> 'ORGANIZACAO_PESSOAL_CRIADA' ORDER BY ocorrido_em", (rs, i) -> new Linha(rs.getObject("usuario_id", UUID.class),
-						rs.getString("operacao"), rs.getString("resultado"), rs.getString("detalhe")),
+		return dono.query("SELECT usuario_id, operacao, resultado, detalhe FROM auditoria WHERE ocorrido_em >= ? "
+				+ "AND operacao NOT IN ('ORGANIZACAO_PESSOAL_CRIADA', 'GENESE_ORGANIZACAO') ORDER BY ocorrido_em",
+				(rs, i) -> new Linha(rs.getObject("usuario_id", UUID.class), rs.getString("operacao"),
+						rs.getString("resultado"), rs.getString("detalhe")),
 				inicio);
 	}
 

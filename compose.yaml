@@ -119,6 +119,8 @@ services:
       # Só o nginx do frontend (IP fixo abaixo) pode informar o IP real do cliente no X-Forwarded-For.
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.28.0.10}
       - AUDIT_VERIFICATION_INTERVAL=${AUDIT_VERIFICATION_INTERVAL:-PT6H}
+      - AUDIT_ORIGIN_RETENTION=${AUDIT_ORIGIN_RETENTION:-180d}
+      - AUDIT_ORIGIN_RETENTION_INTERVAL=${AUDIT_ORIGIN_RETENTION_INTERVAL:-PT24H}
       # Modo da instalação (SHARED ou DEDICATED). No dedicado, desligue a simulação de pagamento: a aplicação não sobe.
       - TENANCY_MODE=${TENANCY_MODE:-SHARED}
       - INSTALLATION_ORGANIZATION_ID=${INSTALLATION_ORGANIZATION_ID:-}

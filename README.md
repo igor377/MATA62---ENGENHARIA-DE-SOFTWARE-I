@@ -122,7 +122,9 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `INVITATION_VALIDITY` | `7d` | Validade do convite |
 | `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção.** A aplicação não sobe com ela ligada no modo dedicado ou com outro provedor que não o falso |
 | `TRUSTED_PROXIES` | vazio no código, `172.28.0.10` (nginx do frontend) no `compose.yaml` | IPs ou CIDRs cujo `X-Forwarded-For` é aceito para gravar o IP real na auditoria. Vazio: usa sempre o endereço da conexão |
-| `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria; uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
+| `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria (a da instalação e a de cada organização); uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
+| `AUDIT_ORIGIN_RETENTION` | `180d` | Por quanto tempo o IP e o user-agent de cada evento da auditoria são guardados; depois são apagados sem quebrar a cadeia |
+| `AUDIT_ORIGIN_RETENTION_INTERVAL` | `PT24H` | Intervalo da limpeza do IP e do user-agent vencidos |
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
 | `MAIL_FROM` | `no-reply@veridt.local` | Remetente dos e-mails |
 | `MAIL_THREADS` | `2` | Envios de e-mail simultâneos |
@@ -156,6 +158,8 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `POST /api/organizations/active/invitations` | Administrador | Convida um e-mail com um papel (`{"email": "...", "role": "REGISTRADOR"}`); um convite pendente para o mesmo e-mail é revogado. Quem já é membro responde 409 `JA_E_MEMBRO` |
 | `POST /api/organizations/active/invitations/{id}/resend` | Administrador | Revoga o convite e envia outro, com novo prazo |
 | `DELETE /api/organizations/active/invitations/{id}` | Administrador | Revoga o convite |
+| `GET /api/organizations/active/audit/verification` | Administrador | Verifica a cadeia de hashes da auditoria da organização ativa: `{"valid": true}` ou `valid` falso com o `seq` e o `reason` do primeiro elo quebrado |
+| `GET /api/organizations/active/audit/export` | Administrador | Auditoria da organização ativa em NDJSON (um evento por linha, na ordem da cadeia), sem IP nem user-agent |
 | `POST /api/invitations/accept` | Logado | Aceita o convite (`{"token": "..."}`) com a conta do e-mail convidado; outra conta responde 422 `CONVITE_DE_OUTRO_EMAIL` |
 | `POST /api/auth/password-reset` | Público | Pede o link de redefinição; responde 202 com e-mail cadastrado ou não |
 | `POST /api/auth/password-reset/confirm` | Público | Define a nova senha com o `token` do link |
@@ -181,6 +185,8 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 **Convites:** o administrador convida um e-mail, e o link `INVITATION_URL?token=...` vale 7 dias, uma vez só. Quem tem conta aceita logado; quem não tem se cadastra pelo link. Token inválido, vencido, revogado ou usado responde 422 `CONVITE_INVALIDO`. A organização pessoal não recebe convites nem muda membros (422 `ORGANIZACAO_PESSOAL`). Mudar o papel de um membro ou removê-lo encerra todas as sessões dele, porque o papel fica guardado na sessão.
 
 **Organização da tela:** toda escrita numa rota que exige papel (`POST`, `PUT`, `DELETE` em créditos, membros, convites e, no futuro, capturas) precisa do cabeçalho `X-Organizacao-Id` com a organização que a tela está mostrando. Se faltar ou não for a ativa (o usuário trocou de organização em outra aba), a resposta é 409 `ORGANIZACAO_ATIVA_ALTERADA` e nada é gravado; recarregue a organização ativa com `GET /api/organizations`.
+
+**Auditoria:** cada organização tem a sua cadeia de hashes, e a instalação tem outra (cadastro, login, criação de escritórios, tarefas do sistema). Cada evento guarda quem, quando, a operação, o resultado, a organização e o papel. A primeira linha da cadeia de uma organização aponta para a cadeia da instalação no momento em que ela foi criada. O IP e o user-agent ficam fora da cadeia, numa tabela própria, e são apagados depois de `AUDIT_ORIGIN_RETENTION`; a cadeia guarda só um hash deles com sal, então continua verificável. Uma organização nunca lê a auditoria de outra: o próprio banco filtra.
 
 **CSRF:** todo `POST`, `PUT` e `DELETE` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
 

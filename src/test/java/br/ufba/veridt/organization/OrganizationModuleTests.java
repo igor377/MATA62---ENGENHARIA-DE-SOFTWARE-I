@@ -39,6 +39,8 @@ import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.exception.OrganizationNotFoundException;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.organization.internal.service.MembershipService;
+import br.ufba.veridt.shared.audit.AuditChainVerifier;
+import br.ufba.veridt.shared.audit.AuditExporter;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
 
@@ -53,6 +55,13 @@ class OrganizationModuleTests {
 
 	@MockitoBean
 	private UserSessions userSessions;
+
+	/** Usados só pelas rotas da auditoria (AUD-02), testadas em AuditStreamTests com o contexto inteiro. */
+	@MockitoBean
+	private AuditChainVerifier auditChainVerifier;
+
+	@MockitoBean
+	private AuditExporter auditExporter;
 
 	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
 	private static final String PESSOAL_INVALIDA = "Organização pessoal deve ter só o dono";

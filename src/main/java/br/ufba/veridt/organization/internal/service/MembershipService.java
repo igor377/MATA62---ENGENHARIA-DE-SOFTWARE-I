@@ -17,6 +17,7 @@ import br.ufba.veridt.organization.internal.mapper.OrganizationMapper;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.MembershipView;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.audit.AuditStream;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.TenantDatabase;
 
@@ -75,7 +76,9 @@ public class MembershipService implements MembershipProvider {
 		// O RLS só deixa alterar membros da organização definida: a de destino, cuja participação já foi conferida.
 		tenantDatabase.useOrganization(id);
 		membership.select(Instant.now());
-		auditLog.recordSuccess(OrganizationAuditOperation.TROCA_ORGANIZACAO_ATIVA, userId, id);
+		// Vai para o fluxo da organização de destino; a thread ainda tem a anterior.
+		auditLog.recordSuccess(AuditStream.organization(id), OrganizationAuditOperation.TROCA_ORGANIZACAO_ATIVA, userId,
+				id, null);
 		return new OrganizationContext(id, membership.getRole());
 	}
 

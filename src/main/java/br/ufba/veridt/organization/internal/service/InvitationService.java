@@ -32,6 +32,7 @@ import br.ufba.veridt.organization.internal.repository.InvitationRepository;
 import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.audit.AuditStream;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenantDatabase;
 
@@ -170,7 +171,9 @@ public class InvitationService implements InvitationRedeemer {
 		Instant now = Instant.now();
 		memberships.saveAndFlush(new Membership(invitation.getOrganizationId(), userId, invitation.getRole(), now));
 		invitation.accept(userId, now);
-		auditLog.recordSuccess(OrganizationAuditOperation.CONVITE_ACEITO, userId, invitation.getId());
+		// Fluxo da organização do convite, que não é a ativa de quem aceita.
+		auditLog.recordSuccess(AuditStream.organization(invitation.getOrganizationId()),
+				OrganizationAuditOperation.CONVITE_ACEITO, userId, invitation.getId(), null);
 	}
 
 	private Invitation pending(UUID organizationId, String rawInvitationId) {
@@ -191,7 +194,8 @@ public class InvitationService implements InvitationRedeemer {
 
 	/** Registra a tentativa sem usuário nem convite: o token não identifica com segurança a quem pertence. */
 	private InvalidInvitationException invalid() {
-		auditLog.recordFailure(OrganizationAuditOperation.CONVITE_ACEITO, null, "CONVITE_INVALIDO");
+		auditLog.recordFailure(AuditStream.installation(), OrganizationAuditOperation.CONVITE_ACEITO, null, null,
+				"CONVITE_INVALIDO");
 		return new InvalidInvitationException();
 	}
 
