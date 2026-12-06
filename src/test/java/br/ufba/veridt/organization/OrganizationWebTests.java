@@ -142,6 +142,76 @@ class OrganizationWebTests {
 			.isPositive();
 	}
 
+	// ORG-08: criar escritório
+
+	@Test
+	void usuarioCriaEscritorioEViraOUnicoAdministrador() throws Exception {
+		String email = cadastrar();
+		Cookie sessao = login(email);
+
+		MvcResult criado = mvc.perform(post(ORGANIZACOES).cookie(sessao).with(csrfDaSpa())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("name", " Lima Advogados ", "type", "ESCRITORIO"))))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.type").value("ESCRITORIO"))
+			.andExpect(jsonPath("$.name").value("Lima Advogados"))
+			.andExpect(jsonPath("$.role").value("ADMINISTRADOR"))
+			.andExpect(jsonPath("$.active").value(false))
+			.andReturn();
+		UUID id = UUID.fromString(json.readTree(criado.getResponse().getContentAsString()).path("id").asString());
+
+		assertThat(jdbc.queryForList("SELECT usuario_id FROM membro_organizacao WHERE organizacao_id = ?", UUID.class,
+				id)).containsExactly(usuario(email));
+		mvc.perform(get(ORGANIZACOES).cookie(sessao)).andExpect(jsonPath("$.length()").value(2));
+		mvc.perform(trocar(id.toString()).cookie(sessao)).andExpect(status().isOk());
+		assertThat(jdbc.queryForList("SELECT operacao FROM auditoria WHERE recurso_id = ?", String.class, id))
+			.contains("ORGANIZACAO_CRIADA");
+	}
+
+	@Test
+	void pelaRotaSoSeCriaEscritorio() throws Exception {
+		Cookie sessao = login(cadastrar());
+		for (String tipo : new String[] { "INSTITUICAO_PUBLICA", "PESSOAL", "QUALQUER" }) {
+			mvc.perform(post(ORGANIZACOES).cookie(sessao).with(csrfDaSpa())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(json.writeValueAsString(Map.of("name", "Prefeitura", "type", tipo))))
+				.andExpect(status().isUnprocessableContent())
+				.andExpect(jsonPath("$.code").value("TIPO_DE_ORGANIZACAO_INVALIDO"));
+		}
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM organizacao WHERE nome = 'Prefeitura'", Integer.class))
+			.isZero();
+	}
+
+	// ORG-09: organização da tela
+
+	@Test
+	void escritaComOutraOrganizacaoNaTelaERecusadaSemGravar() throws Exception {
+		String email = cadastrar();
+		String bruno = cadastrar();
+		UUID escritorio = escritorioCom(usuario(email), "ADMINISTRADOR");
+		Cookie sessao = login(email);
+		mvc.perform(trocar(escritorio.toString()).cookie(sessao)).andExpect(status().isOk());
+		UUID pessoal = jdbc.queryForObject("SELECT id FROM organizacao WHERE usuario_pessoal_id = ?", UUID.class,
+				usuario(email));
+		// Outra aba ainda mostra a organização pessoal.
+		mvc.perform(post("/api/organizations/active/invitations").cookie(sessao).with(csrfDaSpa())
+			.header("X-Organizacao-Id", pessoal.toString())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("email", bruno, "role", "CONSULTA"))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("ORGANIZACAO_ATIVA_ALTERADA"));
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM convite_organizacao WHERE organizacao_id IN (?, ?)",
+				Integer.class, escritorio, pessoal)).isZero();
+
+		mvc.perform(post("/api/organizations/active/invitations").cookie(sessao).with(csrfDaSpa())
+			.header("X-Organizacao-Id", escritorio.toString())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("email", bruno, "role", "CONSULTA"))))
+			.andExpect(status().isCreated());
+		// Leitura não exige o cabeçalho.
+		mvc.perform(get("/api/organizations/active/invitations").cookie(sessao)).andExpect(status().isOk());
+	}
+
 	@Test
 	void semLoginContinua401AntesDaPermissao() throws Exception {
 		mvc.perform(get(ORGANIZACOES))

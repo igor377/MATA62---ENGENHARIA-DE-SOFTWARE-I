@@ -20,7 +20,7 @@ public record RegisterUserRequest(
 		@NotNull @StrongPassword String password,
 		@NotBlank @Cpf String cpf,
 		@NotNull UserType type,
-		@Size(max = 30) List<@NotNull @Valid OabRegistrationRequest> oabRegistrations) {
+		@Size(max = 30) List<@NotNull @Valid OabRegistrationRequest> oabRegistrations) implements OabHolder {
 
 	/** Esconde a senha e o CPF em logs e mensagens de erro. */
 	@Override

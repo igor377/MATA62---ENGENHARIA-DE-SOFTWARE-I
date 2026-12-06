@@ -73,7 +73,8 @@ class AuditLogTests {
 			.isInstanceOf(DataIntegrityViolationException.class);
 		assertThatThrownBy(() -> dono.update("DELETE FROM auditoria WHERE usuario_id = ?", usuario))
 			.isInstanceOf(DataIntegrityViolationException.class);
-		assertThatThrownBy(() -> dono.execute("TRUNCATE auditoria"))
+		// CASCADE: sem ele, a chave de auditoria_origem (V17) recusaria antes de chegar ao trigger.
+		assertThatThrownBy(() -> dono.execute("TRUNCATE auditoria CASCADE"))
 			.isInstanceOf(DataIntegrityViolationException.class);
 		assertThat(registros(usuario)).isEqualTo(1);
 	}

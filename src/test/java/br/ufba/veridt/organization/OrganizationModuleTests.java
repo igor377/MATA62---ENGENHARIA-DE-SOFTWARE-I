@@ -22,10 +22,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.TestConstructor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.identity.UserDirectory;
 import br.ufba.veridt.identity.UserRegistered;
+import br.ufba.veridt.identity.UserSessions;
 import br.ufba.veridt.organization.internal.domain.Membership;
 import br.ufba.veridt.organization.internal.domain.Organization;
 import br.ufba.veridt.organization.internal.domain.OrganizationType;
@@ -36,6 +39,8 @@ import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.exception.OrganizationNotFoundException;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.organization.internal.service.MembershipService;
+import br.ufba.veridt.shared.audit.AuditChainVerifier;
+import br.ufba.veridt.shared.audit.AuditExporter;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
 
@@ -43,6 +48,20 @@ import br.ufba.veridt.shared.audit.AuditRepository;
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class, TenantDatabase.class })
 class OrganizationModuleTests {
+
+	/** Usados pela gestão de membros e convites, testada com o {@code identity} de verdade nos testes de rota. */
+	@MockitoBean
+	private UserDirectory userDirectory;
+
+	@MockitoBean
+	private UserSessions userSessions;
+
+	/** Usados só pelas rotas da auditoria (AUD-02), testadas em AuditStreamTests com o contexto inteiro. */
+	@MockitoBean
+	private AuditChainVerifier auditChainVerifier;
+
+	@MockitoBean
+	private AuditExporter auditExporter;
 
 	private static final String SEM_ADMINISTRADOR = "Organização sem administrador";
 	private static final String PESSOAL_INVALIDA = "Organização pessoal deve ter só o dono";

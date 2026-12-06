@@ -3,6 +3,7 @@ package br.ufba.veridt.identity;
 import static br.ufba.veridt.identity.TestData.oab;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -34,7 +35,9 @@ import br.ufba.veridt.identity.internal.domain.OabRegistrationType;
 import br.ufba.veridt.notification.EmailRequested;
 import br.ufba.veridt.notification.EmailType;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
+import br.ufba.veridt.shared.session.ResponsiblePerson;
 import br.ufba.veridt.shared.validation.Uf;
+import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Rotas de cadastro e recuperação de senha pela cadeia real de filtros. */
@@ -111,6 +114,35 @@ class IdentityWebTests {
 			.andExpect(status().isNoContent());
 
 		login("ana@exemplo.com", TestData.SENHA).andExpect(status().isNoContent());
+	}
+
+	/** P5: o login guarda na sessão a cópia do responsável; sessão aberta antes disso recebe a cópia no acesso seguinte. */
+	@Test
+	void loginGuardaACopiaDoResponsavelESessaoSemElaERefeita() throws Exception {
+		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_ANA)).andExpect(status().isCreated());
+		TestData.confirmarEmail(jdbc, "ana@exemplo.com");
+
+		String cabecalho = login("ana@exemplo.com", TestData.SENHA).andExpect(status().isNoContent())
+			.andReturn()
+			.getResponse()
+			.getHeaders("Set-Cookie")
+			.stream()
+			.filter(valor -> valor.startsWith("SESSION="))
+			.findFirst()
+			.orElseThrow();
+		Cookie sessao = new Cookie("SESSION", cabecalho.substring("SESSION=".length(), cabecalho.indexOf(';')));
+		assertThat(copiasDoResponsavel()).isEqualTo(1);
+
+		jdbc.update("DELETE FROM spring_session_attributes WHERE attribute_name = ?",
+				ResponsiblePerson.SESSION_ATTRIBUTE);
+		mvc.perform(get("/api/organizations").cookie(sessao)).andExpect(status().isOk());
+
+		assertThat(copiasDoResponsavel()).isEqualTo(1);
+	}
+
+	private int copiasDoResponsavel() {
+		return jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes WHERE attribute_name = ?",
+				Integer.class, ResponsiblePerson.SESSION_ATTRIBUTE);
 	}
 
 	@Test

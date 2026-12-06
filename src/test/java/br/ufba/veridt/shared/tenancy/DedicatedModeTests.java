@@ -3,6 +3,9 @@ package br.ufba.veridt.shared.tenancy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,10 +22,13 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.identity.internal.domain.UserType;
+import br.ufba.veridt.identity.internal.dto.RegisterByInvitationRequest;
 import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
 import br.ufba.veridt.identity.internal.exception.RegistrationByInvitationOnlyException;
 import br.ufba.veridt.identity.internal.service.RegistrationService;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
+import br.ufba.veridt.organization.internal.exception.OrganizationCreationUnavailableException;
+import br.ufba.veridt.organization.internal.service.OrganizationCreationService;
 
 /**
  * Instalação dedicada (TEN-09, TEN-10, P21): a subida cria a única organização, aqui uma instituição pública, e o
@@ -47,12 +53,14 @@ class DedicatedModeTests {
 	private final JdbcTemplate dono;
 	private final ApplicationContext context;
 	private final RegistrationService registration;
+	private final OrganizationCreationService creation;
 
 	DedicatedModeTests(@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate dono, ApplicationContext context,
-			RegistrationService registration) {
+			RegistrationService registration, OrganizationCreationService creation) {
 		this.dono = dono;
 		this.context = context;
 		this.registration = registration;
+		this.creation = creation;
 	}
 
 	@Test
@@ -100,6 +108,36 @@ class DedicatedModeTests {
 			.isZero();
 		assertThat(dono.queryForObject("SELECT COUNT(*) FROM organizacao WHERE tipo = 'PESSOAL'", Integer.class))
 			.isZero();
+	}
+
+	/** P21: o convite é o único caminho de cadastro, e a conta entra só na organização da instalação. */
+	@Test
+	void cadastroPorConviteEntraNaOrganizacaoDaInstalacaoSemPessoal() throws Exception {
+		String segredo = "segredo-do-teste";
+		String hash = HexFormat.of()
+			.formatHex(MessageDigest.getInstance("SHA-256").digest(segredo.getBytes(StandardCharsets.UTF_8)));
+		dono.update("INSERT INTO convite_organizacao (id, organizacao_id, email, papel, token_hash, criado_em, expira_em) "
+				+ "VALUES (?, ?, 'carla@exemplo.com', 'REGISTRADOR', ?, now(), now() + interval '7 days')",
+				UUID.randomUUID(), UUID.fromString(ORGANIZACAO), hash);
+		try {
+			UUID carla = registration.registerByInvitation(new RegisterByInvitationRequest(ORGANIZACAO + "." + segredo,
+					"Carla Dias", "Senha#Forte1", "11144477735", UserType.COMUM, List.of())).id();
+
+			assertThat(dono.queryForList("SELECT organizacao_id FROM membro_organizacao WHERE usuario_id = ?",
+					UUID.class, carla)).containsExactly(UUID.fromString(ORGANIZACAO));
+			assertThat(dono.queryForObject("SELECT COUNT(*) FROM organizacao WHERE tipo = 'PESSOAL'", Integer.class))
+				.isZero();
+		}
+		finally {
+			// Os outros testes contam as contas da instalação.
+			dono.update("DELETE FROM usuario WHERE email = 'carla@exemplo.com'");
+		}
+	}
+
+	@Test
+	void criarOrganizacaoERecusado() {
+		assertThatThrownBy(() -> creation.create(UUID.randomUUID(), "Outro", "ESCRITORIO"))
+			.isInstanceOf(OrganizationCreationUnavailableException.class);
 	}
 
 }

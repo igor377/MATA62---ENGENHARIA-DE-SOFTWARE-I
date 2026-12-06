@@ -25,11 +25,11 @@ Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.m
 
 - **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes e exportação em ZIP com verificação de integridade. O relatório (REQ 14) aguarda as decisões P5 e P8.
 
-- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Convites e gestão de membros vêm depois.
+- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Criação de escritórios, convites por e-mail e gestão de membros e papéis.
 
 - **Isolamento no banco (nova demanda):** a aplicação conecta com um usuário que não é dono das tabelas, e o Row-Level Security do PostgreSQL só mostra as linhas da organização ativa. Há também o modo dedicado, com uma única organização por instalação.
 
-A captura ainda será implementada; até lá, nenhum registro é criado pela aplicação.
+- **Captura (REQ 08-11):** captura de tela e gravação de navegação em partes, com Chromium (Playwright) e ffmpeg dentro da imagem. Cobra os créditos da organização, grava cada parte no armazenamento assim que ela fecha, mostra a página ao vivo por WebSocket e, depois de uma queda, interrompe a captura e estorna só o bloco em andamento. O relatório (REQ 14) e a ancoragem seguem pendentes.
 
 ## Stack
 
@@ -54,7 +54,7 @@ O sistema é um monólito modular, particionado por domínio. As fronteiras entr
 | `notification` | Envio assíncrono de e-mails | REQ 02, 07, 10 e 11 | Pronto |
 | `storage` | Armazenamento e integridade dos arquivos | Suporte a `capture` e `records` | Pronto |
 | `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Parcial: falta o provedor de pagamento |
-| `capture` | Captura de tela e gravação de navegação | REQ 08-11 | A fazer |
+| `capture` | Captura de tela e gravação de navegação | REQ 08-11 | Pronto |
 | `records` | Listagem, detalhes, relatórios e exportação em ZIP | REQ 12-15 | Parcial (sem relatório) |
 | `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | Parcial: organização pessoal, organização ativa e permissões; faltam convites e membros |
 | `anchoring` | Carimbo do tempo e assinatura externa das evidências | Nova demanda (ADR-0005) | A fazer |
@@ -118,9 +118,20 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `CONFIRMATION_URL` | `http://localhost:3000/confirmar-email` | Página do frontend que recebe o link de confirmação de e-mail e envia o token ao backend |
 | `CONFIRMATION_TOKEN_VALIDITY` | `24h` | Validade do link de confirmação de e-mail |
 | `UNCONFIRMED_ACCOUNT_RETENTION` | `7d` | Tempo até uma conta sem e-mail confirmado ser apagada, liberando o e-mail e o CPF |
+| `INVITATION_URL` | `http://localhost:3000/convite` | Página do frontend que recebe o link do convite de organização |
+| `INVITATION_VALIDITY` | `7d` | Validade do convite |
 | `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção.** A aplicação não sobe com ela ligada no modo dedicado ou com outro provedor que não o falso |
 | `TRUSTED_PROXIES` | vazio no código, `172.28.0.10` (nginx do frontend) no `compose.yaml` | IPs ou CIDRs cujo `X-Forwarded-For` é aceito para gravar o IP real na auditoria. Vazio: usa sempre o endereço da conexão |
-| `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria; uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
+| `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria (a da instalação e a de cada organização); uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
+| `AUDIT_ORIGIN_RETENTION` | `180d` | Por quanto tempo o IP e o user-agent de cada evento da auditoria são guardados; depois são apagados sem quebrar a cadeia |
+| `AUDIT_ORIGIN_RETENTION_INTERVAL` | `PT24H` | Intervalo da limpeza do IP e do user-agent vencidos |
+| `CAPTURE_ENGINE` | `PLAYWRIGHT` | Motor da captura: `PLAYWRIGHT` (real) ou `FAKE` (só testes). `FAKE` e redes privadas liberadas são recusados no modo dedicado: a aplicação não sobe |
+| `CAPTURE_MAX_CONCURRENT` | `2` | Capturas ao mesmo tempo (um Chromium cada, cerca de 700 MiB e 1 CPU). Sem vaga: 503 `CAPACIDADE_DE_CAPTURA_ESGOTADA`, antes de cobrar |
+| `CAPTURE_MAX_DURATION` | `1h` | Duração máxima de uma gravação; ao chegar, ela conclui sozinha |
+| `CAPTURE_PAGE_LOAD_TIMEOUT` | `30s` | Tempo para abrir a página |
+| `CAPTURE_ALLOWED_ORIGINS` | `http://localhost:3000` | Origens aceitas no WebSocket da captura ao vivo (a autenticação é por cookie) |
+| `CAPTURE_WARM_UP` | `false` no código, `true` na imagem | Prepara o Playwright na subida: a primeira abertura leva mais de um minuto |
+| `CAPTURE_SCREENSHOT_CREDITS`, `CAPTURE_VIDEO_BLOCK_CREDITS`, `CAPTURE_BLOCK_DURATION`, `CAPTURE_PART_DURATION` | `1`, `2`, `5m`, `30s` | Custo da tela e do bloco de vídeo, tamanho do bloco e da parte (o bloco é múltiplo da parte) |
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
 | `MAIL_FROM` | `no-reply@veridt.local` | Remetente dos e-mails |
 | `MAIL_THREADS` | `2` | Envios de e-mail simultâneos |
@@ -138,6 +149,7 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 |---|---|---|
 | `GET /api/auth/csrf` | Público | Grava o cookie `XSRF-TOKEN` |
 | `POST /api/auth/register` | Público | Cadastro de usuário comum ou advogado, com inscrições na OAB; envia o e-mail de confirmação. No modo dedicado responde 422 `CADASTRO_SOMENTE_POR_CONVITE` |
+| `POST /api/auth/register/invitation` | Público | Cadastro pelo link do convite: os dados do cadastro, sem e-mail, mais o `token`. A conta recebe o e-mail do convite já confirmado e entra na organização. É o único cadastro no modo dedicado |
 | `POST /api/auth/email-confirmation/confirm` | Público | Confirma o e-mail com o `token` do link |
 | `POST /api/auth/email-confirmation/resend` | Público | Reenvia o link de confirmação; responde 202 com e-mail cadastrado ou não |
 | `POST /api/auth/login` | Público | Login com `email` e `password` em JSON; cria o cookie `SESSION`. Com o e-mail ainda não confirmado, responde 403 `EMAIL_NAO_CONFIRMADO` |
@@ -145,6 +157,17 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `GET /api/me` | Logado | Dados do usuário logado |
 | `GET /api/organizations` | Logado | Organizações do usuário (`id`, `type`, `name`, `role`, `active`), da usada por último para a mais antiga. `name` é nulo na pessoal |
 | `PUT /api/organizations/active` | Logado | Troca a organização ativa (`{"organizationId": "..."}`) sem sair do sistema. Organização da qual não é membro responde 404 `ORGANIZACAO_NAO_ENCONTRADA` |
+| `POST /api/organizations` | Logado | Cria um escritório (`{"name": "...", "type": "ESCRITORIO"}`) com o usuário como administrador. Outro tipo responde 422 `TIPO_DE_ORGANIZACAO_INVALIDO`; no modo dedicado, 422 `CRIACAO_DE_ORGANIZACAO_INDISPONIVEL` |
+| `GET /api/organizations/active/members` | Administrador | Membros da organização ativa (`userId`, `fullName`, `email`, `role`, `joinedAt`) |
+| `PUT /api/organizations/active/members/{userId}/role` | Administrador | Troca o papel (`{"role": "CONSULTA"}`) e encerra as sessões do membro. Rebaixar o último administrador responde 409 `ULTIMO_ADMINISTRADOR` |
+| `DELETE /api/organizations/active/members/{userId}` | Administrador | Remove o membro e encerra as sessões dele; o último administrador não sai (409) |
+| `GET /api/organizations/active/invitations` | Administrador | Convites pendentes, com `expired` para os vencidos |
+| `POST /api/organizations/active/invitations` | Administrador | Convida um e-mail com um papel (`{"email": "...", "role": "REGISTRADOR"}`); um convite pendente para o mesmo e-mail é revogado. Quem já é membro responde 409 `JA_E_MEMBRO` |
+| `POST /api/organizations/active/invitations/{id}/resend` | Administrador | Revoga o convite e envia outro, com novo prazo |
+| `DELETE /api/organizations/active/invitations/{id}` | Administrador | Revoga o convite |
+| `GET /api/organizations/active/audit/verification` | Administrador | Verifica a cadeia de hashes da auditoria da organização ativa: `{"valid": true}` ou `valid` falso com o `seq` e o `reason` do primeiro elo quebrado |
+| `GET /api/organizations/active/audit/export` | Administrador | Auditoria da organização ativa em NDJSON (um evento por linha, na ordem da cadeia), sem IP nem user-agent |
+| `POST /api/invitations/accept` | Logado | Aceita o convite (`{"token": "..."}`) com a conta do e-mail convidado; outra conta responde 422 `CONVITE_DE_OUTRO_EMAIL` |
 | `POST /api/auth/password-reset` | Público | Pede o link de redefinição; responde 202 com e-mail cadastrado ou não |
 | `POST /api/auth/password-reset/confirm` | Público | Define a nova senha com o `token` do link |
 | `GET /api/credits/packages` | Logado | Pacotes à venda, com o total calculado |
@@ -166,7 +189,21 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 
 **Organizações e papéis:** a conta vale para todas as organizações da instalação das quais o usuário é membro: a pessoal, criada no cadastro, e as de escritórios. O login entra na organização usada por último (na primeira vez, a pessoal). Os papéis são `ADMINISTRADOR` (tudo), `REGISTRADOR` (capturar, consultar e exportar registros; consultar créditos) e `CONSULTA` (consultar e exportar registros; consultar créditos). Só o administrador compra créditos. Uma instalação dedicada (banco próprio) é outro sistema e exige outra conta.
 
-**CSRF:** todo `POST` e `PUT` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
+**Convites:** o administrador convida um e-mail, e o link `INVITATION_URL?token=...` vale 7 dias, uma vez só. Quem tem conta aceita logado; quem não tem se cadastra pelo link. Token inválido, vencido, revogado ou usado responde 422 `CONVITE_INVALIDO`. A organização pessoal não recebe convites nem muda membros (422 `ORGANIZACAO_PESSOAL`). Mudar o papel de um membro ou removê-lo encerra todas as sessões dele, porque o papel fica guardado na sessão.
+
+**Organização da tela:** toda escrita numa rota que exige papel (`POST`, `PUT`, `DELETE` em créditos, membros, convites e, no futuro, capturas) precisa do cabeçalho `X-Organizacao-Id` com a organização que a tela está mostrando. Se faltar ou não for a ativa (o usuário trocou de organização em outra aba), a resposta é 409 `ORGANIZACAO_ATIVA_ALTERADA` e nada é gravado; recarregue a organização ativa com `GET /api/organizations`.
+
+**Auditoria:** cada organização tem a sua cadeia de hashes, e a instalação tem outra (cadastro, login, criação de escritórios, tarefas do sistema). Cada evento guarda quem, quando, a operação, o resultado, a organização e o papel. A primeira linha da cadeia de uma organização aponta para a cadeia da instalação no momento em que ela foi criada. O IP e o user-agent ficam fora da cadeia, numa tabela própria, e são apagados depois de `AUDIT_ORIGIN_RETENTION`; a cadeia guarda só um hash deles com sal, então continua verificável. Uma organização nunca lê a auditoria de outra: o próprio banco filtra.
+
+**Captura:** todas as rotas exigem a permissão de criar registros e, nas escritas, `X-Organizacao-Id`. Só quem iniciou a captura a vê, para qualquer outro usuário ou organização a resposta é 404 `CAPTURA_NAO_ENCONTRADA`.
+
+- `POST /api/captures` com `{type: TELA|VIDEO, title, url}` e o cabeçalho `Idempotency-Key`: responde 202 (200 se a chave já foi usada) com o estado. Tela custa 1 crédito; vídeo custa 2 créditos no início de cada bloco de 5 minutos. Sem saldo: 402 `SALDO_INSUFICIENTE` e nada é criado. Se o saldo acabar no meio da gravação, ela conclui normalmente com o que já foi gravado.
+- `GET /api/captures/{id}`: estado, partes, créditos gastos e estornados. `POST /api/captures/{id}/stop` conclui a gravação.
+- `ws /api/captures/{id}/live` (cookie `SESSION`, origem em `CAPTURE_ALLOWED_ORIGINS`): o servidor manda quadros JPEG; o cliente manda JSON `click`, `scroll`, `text`, `key`, `navigate` e `back`. Ao terminar, o servidor fecha com o código 4000 `CAPTURA_ENCERRADA`.
+- **Endereços internos são recusados** (422 `URL_NAO_PERMITIDA`): só `http` e `https`, e nada de loopback, redes privadas, link-local, metadados de nuvem ou formas numéricas como `2130706433`. A checagem vale para a URL inicial e para toda requisição do navegador (redirecionamentos, imagens, WebSocket). Risco que sobra: o DNS pode mudar entre a checagem e a conexão do Chromium, então bloqueie a rede interna na saída do container ao implantar.
+- O nome e o CPF do responsável são copiados da sessão para o registro no início da captura. A instalação roda numa única instância: duas instâncias disputariam a recuperação das capturas ao subir.
+
+**CSRF:** todo `POST`, `PUT` e `DELETE` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
 
 ## Testes
 

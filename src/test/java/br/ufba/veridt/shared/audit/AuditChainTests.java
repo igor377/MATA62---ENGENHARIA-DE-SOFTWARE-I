@@ -23,7 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.shared.audit.AuditChainVerifier.ChainBreak;
 
-/** Cadeia de hashes da V7 com Postgres real. */
+/** Cadeia de hashes do fluxo da instalação (V7, formato 2 desde a V17) com Postgres real. */
 @SpringBootTest
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @Import(TestcontainersConfiguration.class)
@@ -94,13 +94,15 @@ class AuditChainTests {
 		long seq = jdbc.queryForObject("SELECT seq FROM auditoria WHERE usuario_id = ?", Long.class, usuario);
 		assertThat(verifier.verify()).isEmpty();
 
-		comTriggerDesligada(() -> jdbc.update("UPDATE auditoria SET resultado = 'FALHA' WHERE seq = ?", seq));
+		comTriggerDesligada(() -> jdbc.update(
+				"UPDATE auditoria SET resultado = 'FALHA' WHERE seq = ? AND organizacao_id IS NULL", seq));
 		try {
 			assertThat(verifier.verify()).contains(new ChainBreak(seq, ChainBreak.Reason.HASH_DIVERGENTE));
 		}
 		finally {
 			// Desfaz a adulteração: as outras classes de teste podem usar o mesmo banco.
-			comTriggerDesligada(() -> jdbc.update("UPDATE auditoria SET resultado = 'SUCESSO' WHERE seq = ?", seq));
+			comTriggerDesligada(() -> jdbc.update(
+					"UPDATE auditoria SET resultado = 'SUCESSO' WHERE seq = ? AND organizacao_id IS NULL", seq));
 		}
 		assertThat(verifier.verify()).isEmpty();
 	}
@@ -114,14 +116,16 @@ class AuditChainTests {
 		long seq = (Long) original.get("seq");
 
 		comTriggerDesligada(() -> {
-			jdbc.update("UPDATE auditoria SET detalhe = 'ADULTERADO' WHERE seq = ?", seq);
-			jdbc.update("UPDATE auditoria a SET hash = auditoria_sha256(auditoria_serializar(a)) WHERE seq = ?", seq);
+			jdbc.update("UPDATE auditoria SET detalhe = 'ADULTERADO' WHERE seq = ? AND organizacao_id IS NULL", seq);
+			jdbc.update("UPDATE auditoria a SET hash = auditoria_sha256(auditoria_serializar_v2(a)) "
+					+ "WHERE seq = ? AND organizacao_id IS NULL", seq);
 		});
 		try {
 			assertThat(verifier.verify()).contains(new ChainBreak(seq + 1, ChainBreak.Reason.ELO_ANTERIOR_DIVERGENTE));
 		}
 		finally {
-			comTriggerDesligada(() -> jdbc.update("UPDATE auditoria SET detalhe = NULL, hash = ? WHERE seq = ?",
+			comTriggerDesligada(() -> jdbc.update(
+					"UPDATE auditoria SET detalhe = NULL, hash = ? WHERE seq = ? AND organizacao_id IS NULL",
 					original.get("hash"), seq));
 		}
 		assertThat(verifier.verify()).isEmpty();
@@ -148,14 +152,18 @@ class AuditChainTests {
 		AuditContext.set(AuditContext.http(UUID.randomUUID(), "2001:db8::1", "Agente;com:separadores 🙂 e acentuação"));
 		auditLog.recordFailure(TestOperation.TESTE_CADEIA, usuario, "DETALHE;COM:SEPARADORES");
 
-		assertThat(jdbc.queryForObject("SELECT host(ip_origem) FROM auditoria WHERE usuario_id = ?", String.class,
-				usuario)).isEqualTo("2001:db8::1");
+		// AUD-03: o IP sai da linha da cadeia e vai para auditoria_origem.
+		assertThat(jdbc.queryForObject("""
+				SELECT host(o.ip_origem) FROM auditoria a JOIN auditoria_origem o ON o.auditoria_id = a.id
+				WHERE a.usuario_id = ? AND a.ip_origem IS NULL
+				""", String.class, usuario)).isEqualTo("2001:db8::1");
 		assertThat(verifier.verify()).isEmpty();
 	}
 
 	@Test
 	void geneseCobreAsLinhasAnterioresAMigration() {
-		Map<String, Object> genese = jdbc.queryForMap("SELECT operacao, detalhe, hash_anterior FROM auditoria WHERE seq = 1");
+		Map<String, Object> genese = jdbc.queryForMap(
+				"SELECT operacao, detalhe, hash_anterior FROM auditoria WHERE seq = 1 AND organizacao_id IS NULL");
 
 		assertThat(genese.get("operacao")).isEqualTo("GENESE_CADEIA");
 		// Banco de teste novo: nenhuma linha anterior à V7, então o resumo é o SHA-256 do texto vazio.

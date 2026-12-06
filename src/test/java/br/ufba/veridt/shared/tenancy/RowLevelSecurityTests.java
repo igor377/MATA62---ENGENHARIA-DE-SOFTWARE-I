@@ -63,7 +63,11 @@ class RowLevelSecurityTests {
 		}
 	}
 
-	/** Toda tabela com dados de organização precisa de RLS ativo e forçado: uma tabela nova sem ele falha aqui. */
+	/**
+	 * Toda tabela com dados de organização precisa de RLS ativo e forçado: uma tabela nova sem ele falha aqui. A única
+	 * exceção é auditoria_cadeia (V17): guarda só a posição e o hash da cabeça de cada fluxo, sem dado de cliente, e o
+	 * verificador precisa listar todos os fluxos.
+	 */
 	@Test
 	void todaTabelaComOrganizacaoTemRlsAtivoEForcado() {
 		List<Map<String, Object>> tabelas = dono.queryForList("""
@@ -72,11 +76,12 @@ class RowLevelSecurityTests {
 				WHERE n.nspname = 'public' AND c.relkind = 'r' AND (c.relname = 'arquivo_registro' OR EXISTS (
 					SELECT 1 FROM information_schema.columns col
 					WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'organizacao_id'))
+					AND c.relname <> 'auditoria_cadeia'
 				""");
 
 		assertThat(tabelas).extracting(linha -> linha.get("tabela"))
 			.contains("saldo_organizacao", "movimentacao_credito", "pedido_credito", "registro", "arquivo_registro",
-					"membro_organizacao");
+					"membro_organizacao", "convite_organizacao", "auditoria", "auditoria_origem", "sessao_captura");
 		assertThat(tabelas).allSatisfy(linha -> assertThat(linha)
 			.as("RLS de %s", linha.get("tabela"))
 			.containsEntry("ativo", true)

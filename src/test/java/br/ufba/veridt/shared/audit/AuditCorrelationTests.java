@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -62,7 +63,8 @@ class AuditCorrelationTests {
 	private final MockMvc mvc;
 	private final JdbcTemplate jdbc;
 
-	AuditCorrelationTests(MockMvc mvc, JdbcTemplate jdbc) {
+	/** Lê com o dono: o RLS da V17 esconderia as linhas de um fluxo fora do contexto do teste. */
+	AuditCorrelationTests(MockMvc mvc, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.mvc = mvc;
 		this.jdbc = jdbc;
 	}
@@ -137,9 +139,13 @@ class AuditCorrelationTests {
 	}
 
 	private List<Map<String, Object>> linhas(UUID usuario) {
-		return jdbc.queryForList(
-				"SELECT resultado, requisicao_id, agente_usuario, host(ip_origem) AS ip FROM auditoria WHERE usuario_id = ?",
-				usuario);
+		// AUD-03: IP e user-agent ficam em auditoria_origem; na linha da cadeia, só o compromisso.
+		return jdbc.queryForList("""
+				SELECT a.resultado, a.requisicao_id, o.agente_usuario, host(o.ip_origem) AS ip
+				FROM auditoria a JOIN auditoria_origem o ON o.auditoria_id = a.id
+				WHERE a.usuario_id = ? AND a.ip_origem IS NULL AND a.agente_usuario IS NULL
+					AND a.origem_compromisso = auditoria_compromisso_origem(o.sal, o.ip_origem, o.agente_usuario)
+				""", usuario);
 	}
 
 }

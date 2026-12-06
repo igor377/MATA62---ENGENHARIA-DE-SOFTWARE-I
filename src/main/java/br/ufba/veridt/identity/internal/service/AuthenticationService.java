@@ -22,6 +22,7 @@ import br.ufba.veridt.identity.internal.exception.EmailNotConfirmedException;
 import br.ufba.veridt.identity.internal.exception.InvalidCredentialsException;
 import br.ufba.veridt.identity.internal.repository.UserRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.session.ResponsiblePerson;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -40,11 +41,12 @@ public class AuthenticationService {
 	private final UserRepository users;
 	private final ObjectProvider<MembershipProvider> memberships;
 	private final AuditLog auditLog;
+	private final ResponsiblePersons responsiblePersons;
 
 	public AuthenticationService(AuthenticationManager authenticationManager,
 			SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository contextRepository,
 			LogoutHandler logoutHandler, UserRepository users, ObjectProvider<MembershipProvider> memberships,
-			AuditLog auditLog) {
+			AuditLog auditLog, ResponsiblePersons responsiblePersons) {
 		this.authenticationManager = authenticationManager;
 		this.sessionStrategy = sessionStrategy;
 		this.contextRepository = contextRepository;
@@ -52,6 +54,7 @@ public class AuthenticationService {
 		this.users = users;
 		this.memberships = memberships;
 		this.auditLog = auditLog;
+		this.responsiblePersons = responsiblePersons;
 	}
 
 	public void login(LoginRequest credentials, HttpServletRequest request, HttpServletResponse response) {
@@ -64,6 +67,9 @@ public class AuthenticationService {
 		SecurityContextHolder.setContext(context);
 		contextRepository.saveContext(context, request, response);
 		storeActiveOrganization(userId(authentication), request);
+		// P5: cópia do nome, CPF e e-mail para a captura, que não consulta identity.
+		responsiblePersons.forUser(userId(authentication))
+			.ifPresent(person -> request.getSession().setAttribute(ResponsiblePerson.SESSION_ATTRIBUTE, person));
 		auditLog.recordSuccess(IdentityAuditOperation.LOGIN, userId(authentication));
 	}
 

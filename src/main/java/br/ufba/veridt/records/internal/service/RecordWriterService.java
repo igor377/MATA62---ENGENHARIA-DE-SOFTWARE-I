@@ -56,7 +56,7 @@ public class RecordWriterService implements RecordWriter {
 	public RecordRef start(UUID organizationId, UUID userId, @Valid NewRecord request) {
 		Objects.requireNonNull(organizationId, "organizationId");
 		ContentRecord record = records.saveAndFlush(new ContentRecord(organizationId, userId, request.title(),
-				request.url(), request.responsibleName(), Instant.now()));
+				request.url(), request.responsibleName(), request.responsibleCpf(), Instant.now()));
 		auditLog.recordSuccess(RecordsAuditOperation.REGISTRO_INICIADO, userId, record.getId());
 		return new RecordRef(record.getId(), record.getNumber(),
 				StorageKeys.organizationPrefix(organizationId) + "registros/" + record.getId() + "/");
