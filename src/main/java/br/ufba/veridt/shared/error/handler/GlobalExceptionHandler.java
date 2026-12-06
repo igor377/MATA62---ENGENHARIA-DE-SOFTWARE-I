@@ -22,6 +22,7 @@ import br.ufba.veridt.shared.error.exception.ConflictException;
 import br.ufba.veridt.shared.error.exception.ForbiddenException;
 import br.ufba.veridt.shared.error.exception.PaymentRequiredException;
 import br.ufba.veridt.shared.error.exception.ResourceNotFoundException;
+import br.ufba.veridt.shared.error.exception.ServiceUnavailableException;
 import br.ufba.veridt.shared.error.exception.UnauthorizedException;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
@@ -42,6 +43,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(ConflictException.class)
 	ResponseEntity<ErrorResponse> handleConflict(ConflictException ex) {
 		return businessError(HttpStatus.CONFLICT, ex);
+	}
+
+	@ExceptionHandler(ServiceUnavailableException.class)
+	ResponseEntity<ErrorResponse> handleServiceUnavailable(ServiceUnavailableException ex) {
+		return businessError(HttpStatus.SERVICE_UNAVAILABLE, ex);
 	}
 
 	@ExceptionHandler(PaymentRequiredException.class)

@@ -5,6 +5,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import org.hibernate.annotations.Generated;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import br.ufba.veridt.records.RecordClosedException;
 import br.ufba.veridt.records.RecordStatus;
@@ -50,6 +52,11 @@ public class ContentRecord {
 	@Column(name = "responsavel_nome", nullable = false, length = 150, updatable = false)
 	private String responsibleName;
 
+	/** CPF do responsável no momento da captura (P5, V18); nulo nos registros anteriores. Não sai na API. */
+	@Column(name = "responsavel_cpf", length = 11, updatable = false)
+	@JdbcTypeCode(SqlTypes.CHAR)
+	private String responsibleCpf;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
 	private RecordStatus status;
@@ -64,13 +71,14 @@ public class ContentRecord {
 	}
 
 	public ContentRecord(UUID organizationId, UUID userId, String title, String url, String responsibleName,
-			Instant startedAt) {
+			String responsibleCpf, Instant startedAt) {
 		this.id = UUID.randomUUID();
 		this.organizationId = organizationId;
 		this.userId = userId;
 		this.title = title.strip();
 		this.url = url.strip();
 		this.responsibleName = responsibleName.strip();
+		this.responsibleCpf = responsibleCpf;
 		this.status = RecordStatus.EM_ANDAMENTO;
 		this.startedAt = startedAt.truncatedTo(ChronoUnit.MICROS);
 	}

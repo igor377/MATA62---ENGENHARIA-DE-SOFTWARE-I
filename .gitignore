@@ -35,3 +35,10 @@ build/
 
 BACKLOG.md
 CLAUDE.md
+### Relatorios de spike (so locais) ###
+docs/spikes/
+
+### Claude e planejamento ###
+.claude/
+CONTEXTO.md
+docs/.spikes/
