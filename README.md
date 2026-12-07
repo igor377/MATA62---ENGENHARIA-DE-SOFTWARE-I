@@ -23,13 +23,15 @@ Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.m
 
 - **Créditos (REQ 05 e 07, parcial):** pacotes, saldo com extrato, pedidos de compra e confirmação de pagamento. Ainda sem provedor de pagamento: o Mercado Pago e o Pix entram no CRE-04 e no CRE-05.
 
-- **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes e exportação em ZIP com verificação de integridade. O relatório (REQ 14) aguarda as decisões P5 e P8.
+- **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes, relatório em PDF (REQ 14) e exportação em ZIP com verificação de integridade.
 
 - **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Criação de escritórios, convites por e-mail e gestão de membros e papéis.
 
 - **Isolamento no banco (nova demanda):** a aplicação conecta com um usuário que não é dono das tabelas, e o Row-Level Security do PostgreSQL só mostra as linhas da organização ativa. Há também o modo dedicado, com uma única organização por instalação.
 
-- **Captura (REQ 08-11):** captura de tela e gravação de navegação em partes, com Chromium (Playwright) e ffmpeg dentro da imagem. Cobra os créditos da organização, grava cada parte no armazenamento assim que ela fecha, mostra a página ao vivo por WebSocket e, depois de uma queda, interrompe a captura e estorna só o bloco em andamento. O relatório (REQ 14) e a ancoragem seguem pendentes.
+- **Captura (REQ 08-11):** captura de tela e gravação de navegação em partes, com Chromium (Playwright) e ffmpeg dentro da imagem. Cobra os créditos da organização, grava cada parte no armazenamento assim que ela fecha, mostra a página ao vivo por WebSocket e, depois de uma queda, interrompe a captura e estorna só o bloco em andamento.
+
+- **Ancoragem externa (nova demanda):** cada registro concluído recebe um carimbo do tempo RFC 3161 e uma assinatura da Veridt fora da instalação; só hashes saem dela. A cabeça de cada cadeia de auditoria também é carimbada. O ZIP traz as provas e as instruções para conferir tudo com `sha256sum` e `openssl`, sem acesso ao Veridt.
 
 ## Stack
 
@@ -132,6 +134,15 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `CAPTURE_ALLOWED_ORIGINS` | `http://localhost:3000` | Origens aceitas no WebSocket da captura ao vivo (a autenticação é por cookie) |
 | `CAPTURE_WARM_UP` | `false` no código, `true` na imagem | Prepara o Playwright na subida: a primeira abertura leva mais de um minuto |
 | `CAPTURE_SCREENSHOT_CREDITS`, `CAPTURE_VIDEO_BLOCK_CREDITS`, `CAPTURE_BLOCK_DURATION`, `CAPTURE_PART_DURATION` | `1`, `2`, `5m`, `30s` | Custo da tela e do bloco de vídeo, tamanho do bloco e da parte (o bloco é múltiplo da parte) |
+| `ANCHORING_INSTALLATION_ID` | `veridt-dev` | Identificação desta instalação, emitida pela Veridt e gravada em todo manifesto ancorado |
+| `ANCHORING_INSTALLATION_CERTIFICATE` | vazio | Certificado (PEM) da instalação emitido pela Veridt; o manifesto leva o SHA-256 dele. Obrigatório no modo dedicado |
+| `ANCHORING_TSA_PROVIDER`, `ANCHORING_TSA_URL` | `FAKE`, vazio | Autoridade de carimbo do tempo: `FAKE` (em memória, sem valor de prova) ou `RFC3161` com a URL da TSA (gratuita em desenvolvimento, ACT da ICP-Brasil em produção). `FAKE` é recusado no modo dedicado |
+| `ANCHORING_TSA_TRUSTED_CERTIFICATE` | vazio | Certificado (PEM) em que o carimbo precisa estar encadeado; vazio aceita o certificado que vem no carimbo |
+| `ANCHORING_SIGNER_PROVIDER` | `FAKE` | Assinatura da Veridt: `FAKE` (chave gerada na subida), `LOCAL_KEY` (PKCS#12, só no modo compartilhado) ou `REMOTE` (serviço da Veridt, obrigatório no modo dedicado) |
+| `ANCHORING_SIGNER_KEYSTORE_PATH`, `ANCHORING_SIGNER_KEYSTORE_PASSWORD` | vazias | Arquivo PKCS#12 e senha da chave local. **Nunca no repositório** |
+| `ANCHORING_SIGNER_URL`, `ANCHORING_SIGNER_TOKEN` | vazias | Endereço do serviço de assinatura remoto e a credencial desta instalação nele |
+| `ANCHORING_RETRY_INTERVAL`, `ANCHORING_MAX_BACKOFF` | `PT1M`, `PT1H` | Intervalo das novas tentativas de ancoragem e a maior espera entre duas tentativas da mesma evidência |
+| `ANCHORING_AUDIT_INTERVAL` | `PT24H` | Intervalo da ancoragem da cabeça das cadeias de auditoria |
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
 | `MAIL_FROM` | `no-reply@veridt.local` | Remetente dos e-mails |
 | `MAIL_THREADS` | `2` | Envios de e-mail simultâneos |
@@ -177,8 +188,9 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `GET /api/credits/payments/{id}` | Logado | Um pedido do usuário; o de outro usuário responde 404 |
 | `POST /api/credits/payments/{id}/simulation` | Logado, só em desenvolvimento | Aprova ou recusa o próprio pedido (`{"approved": true}`). Só existe com `PAYMENT_SIMULATION_ENABLED=true` |
 | `GET /api/records` | Logado | Registros do usuário, do mais recente para o mais antigo (`page`, `size` até 50, `status`, `q` no título e na URL, `from` em ISO 8601) |
-| `GET /api/records/{id}` | Logado | Detalhes: tipos de dados, número de imagens e vídeos, responsável e arquivos com SHA-256. O de outro usuário responde 404 |
-| `GET /api/records/{id}/export` | Logado | ZIP com os arquivos, `manifesto.json` e `SHA256SUMS`. Registro em andamento responde 409; arquivo alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
+| `GET /api/records/{id}` | Logado | Detalhes: tipos de dados, número de imagens e vídeos, responsável, arquivos com SHA-256 e a ancoragem (`anchoring`: `PENDENTE` ou `ANCORADA`, e `anchoredAt`). O de outro usuário responde 404 |
+| `GET /api/records/{id}/export` | Logado | ZIP com os arquivos, `manifesto.json` e `SHA256SUMS`; depois da ancoragem, também o relatório, as provas em `ancoragem/` e o `VERIFICAR.md`. Registro em andamento responde 409; arquivo alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
+| `GET /api/records/{id}/report` | Logado | Relatório em PDF do registro ancorado. Ainda não ancorado responde 409 `RELATORIO_PENDENTE`; relatório alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
 | `GET /actuator/health` | Público | Saúde da aplicação |
 
 **Confirmação de e-mail:** o cadastro envia um link para `CONFIRMATION_URL?token=...`. A página do frontend envia esse token por `POST` para `/api/auth/email-confirmation/confirm`, e só então o login é liberado. O link vale 24 horas e só pode ser usado uma vez; o banco guarda apenas o SHA-256 do token. Contas não confirmadas em 7 dias são apagadas. Redefinir a senha também confirma o e-mail.
@@ -186,6 +198,14 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 **Créditos:** o valor do pedido vem sempre do pacote, no servidor. O saldo nunca fica negativo, mesmo com débitos simultâneos, e cada movimentação tem uma chave de idempotência. A aprovação de um pagamento concede os créditos e envia o e-mail de compra uma única vez. Saldo insuficiente responde 402 `SALDO_INSUFICIENTE`.
 
 **Registros:** o status é `EM_ANDAMENTO`, `CONCLUIDO` ou `INTERROMPIDO`; um registro interrompido mantém e exporta as partes já salvas. Arquivos anexados não podem ser alterados nem apagados, e um registro encerrado não recebe arquivos: o próprio banco recusa. Antes do ZIP, cada arquivo é relido e tem o SHA-256 recalculado; se algum não conferir, nada é enviado e a falha vai para a auditoria.
+
+**Ancoragem (ADR-0005):** ao concluir ou interromper um registro com arquivos, a evidência fica `PENDENTE` e, logo depois, sai da instalação só o SHA-256 do manifesto (arquivos, hashes, organização, instalação e versão do software) para o carimbo do tempo. A Veridt assina uma declaração que liga esse hash ao carimbo, e a evidência passa a `ANCORADA`. Sem rede ou com o serviço fora do ar, a captura conclui normalmente e a ancoragem é tentada de novo com espera crescente, sem limite. A cabeça da cadeia de auditoria de cada organização e a da instalação também são carimbadas; se alguém recalcular a cadeia depois, a divergência vai para a auditoria como `ANCORAGEM_DIVERGE`.
+
+**Relatório:** gerado uma vez, logo depois da ancoragem, e guardado com SHA-256 e ID próprio; cada download confere o hash antes de enviar. Traz título, IDs do relatório e do registro, responsável e CPF (copiados no início da captura), início, fim, duração, imagens, site e URL de cada arquivo, tamanho e SHA-256, além do carimbo, da autoridade e do momento da ancoragem. O CPF aparece só no PDF.
+
+**Verificação sem o Veridt:** o ZIP de um registro ancorado traz `ancoragem/manifesto-evidencia.json` (os bytes carimbados), `ancoragem/carimbo.tsr` (token RFC 3161), `ancoragem/declaracao.json` e `ancoragem/declaracao.p7s` (assinatura CMS destacada da Veridt), os certificados da autoridade e da Veridt em `ancoragem/certificados/` e o `VERIFICAR.md` com os comandos `sha256sum -c`, `openssl ts -verify` e `openssl cms -verify`. Antes da ancoragem, o ZIP traz `ANCORAGEM_PENDENTE.txt` no lugar das provas.
+
+**Serviço de assinatura remoto (contrato):** `POST {ANCHORING_SIGNER_URL}/v1/assinaturas` com `Authorization: Bearer {ANCHORING_SIGNER_TOKEN}` e JSON `{"declaracao": "<base64>", "versaoSoftware": "...", "instalacao": "..."}`. Resposta 200: `{"assinatura": "<CMS SignedData destacado, DER em base64>", "certificados": ["<PEM>", ...]}`; a instalação confere a assinatura antes de aceitar. 422 com `{"codigo": "VERSAO_NAO_SUPORTADA"}` (ou outro código) é recusa: a evidência fica pendente, a recusa vai para a auditoria e a próxima tentativa espera `ANCHORING_MAX_BACKOFF`. 401 ou 403 é `ASSINATURA_NAO_AUTORIZADA`; outros erros são tratados como serviço indisponível.
 
 **Organizações e papéis:** a conta vale para todas as organizações da instalação das quais o usuário é membro: a pessoal, criada no cadastro, e as de escritórios. O login entra na organização usada por último (na primeira vez, a pessoal). Os papéis são `ADMINISTRADOR` (tudo), `REGISTRADOR` (capturar, consultar e exportar registros; consultar créditos) e `CONSULTA` (consultar e exportar registros; consultar créditos). Só o administrador compra créditos. Uma instalação dedicada (banco próprio) é outro sistema e exige outra conta.
 

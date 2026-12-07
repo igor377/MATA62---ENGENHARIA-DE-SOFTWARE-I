@@ -2,11 +2,21 @@ package br.ufba.veridt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
+import br.ufba.veridt.anchoring.internal.config.AnchoringConfig;
+import br.ufba.veridt.anchoring.internal.crypto.Pem;
+import br.ufba.veridt.anchoring.internal.crypto.SelfSigned;
+import tools.jackson.databind.json.JsonMapper;
 import br.ufba.veridt.capture.internal.config.CaptureConfig;
 import br.ufba.veridt.capture.internal.engine.CaptureEngine;
 import br.ufba.veridt.capture.internal.engine.FakeCaptureEngine;
@@ -30,6 +40,10 @@ class ConfigurationValidationTests {
 
 	private final ApplicationContextRunner captura = new ApplicationContextRunner()
 		.withUserConfiguration(CaptureConfig.class);
+
+	private final ApplicationContextRunner ancoragem = new ApplicationContextRunner()
+		.withUserConfiguration(AnchoringConfig.class)
+		.withBean(JsonMapper.class, () -> JsonMapper.builder().build());
 
 	private final ApplicationContextRunner modo = new ApplicationContextRunner()
 		.withUserConfiguration(SoModo.class);
@@ -105,6 +119,48 @@ class ConfigurationValidationTests {
 			.run(context -> assertThat(context).hasFailed()
 				.getFailure()
 				.hasStackTraceContaining("veridt.capture.block-duration"));
+	}
+
+	@Test
+	void ancoragemFalsaOuChaveLocalNoModoDedicadoNaoSobe(@TempDir Path pasta) throws Exception {
+		Path certificado = pasta.resolve("instalacao.pem");
+		Files.writeString(certificado, Pem.write(List.of(
+				SelfSigned.create("Instalação de teste", KeyPurposeId.id_kp_clientAuth).certificate())));
+		String[] remoto = { "veridt.anchoring.tsa.provider=RFC3161", "veridt.anchoring.tsa.url=https://tsa.exemplo",
+				"veridt.anchoring.signer.provider=REMOTE", "veridt.anchoring.signer.url=https://assinatura.exemplo",
+				"veridt.anchoring.signer.token=credencial",
+				"veridt.anchoring.installation-certificate=" + certificado.toString().replace('\\', '/') };
+
+		ancoragem.run(context -> assertThat(context).hasNotFailed());
+		ancoragem.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.withPropertyValues(remoto)
+			.withPropertyValues("veridt.anchoring.tsa.provider=FAKE")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.anchoring.tsa.provider=fake"));
+		ancoragem.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.withPropertyValues(remoto)
+			.withPropertyValues("veridt.anchoring.signer.provider=FAKE")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("precisa ser remote"));
+		ancoragem.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.withPropertyValues(remoto)
+			.withPropertyValues("veridt.anchoring.installation-certificate=")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.anchoring.installation-certificate"));
+		ancoragem.withPropertyValues("veridt.anchoring.signer.provider=REMOTE")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.anchoring.signer.token"));
+		ancoragem.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.withPropertyValues(remoto)
+			.run(context -> assertThat(context).hasNotFailed());
 	}
 
 	@Configuration(proxyBeanMethods = false)

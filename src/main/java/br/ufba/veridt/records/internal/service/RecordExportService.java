@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -17,6 +18,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import br.ufba.veridt.anchoring.AnchorProof;
+import br.ufba.veridt.anchoring.AnchorSubject;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.records.RecordNotFoundException;
 import br.ufba.veridt.records.internal.audit.RecordsAuditOperation;
 import br.ufba.veridt.records.internal.domain.ContentRecord;
@@ -43,6 +47,8 @@ public class RecordExportService {
 
 	static final String CHECKSUMS = "SHA256SUMS";
 
+	static final String ANCHORING_DIR = "ancoragem/";
+
 	private static final Logger log = LoggerFactory.getLogger(RecordExportService.class);
 
 	private final ContentRecordRepository records;
@@ -52,11 +58,14 @@ public class RecordExportService {
 	private final RecordsMapper mapper;
 	private final JsonMapper json;
 	private final AuditLog auditLog;
+	private final EvidenceAnchoring anchoring;
+	private final RecordReportService reports;
 	private final TransactionTemplate readOnly;
 
 	public RecordExportService(ContentRecordRepository records, ContentRecordFileRepository files,
 			RecordIntegrityVerifier verifier, FileStorage storage, RecordsMapper mapper, JsonMapper json,
-			AuditLog auditLog, PlatformTransactionManager transactionManager) {
+			AuditLog auditLog, EvidenceAnchoring anchoring, RecordReportService reports,
+			PlatformTransactionManager transactionManager) {
 		this.records = records;
 		this.files = files;
 		this.verifier = verifier;
@@ -64,6 +73,8 @@ public class RecordExportService {
 		this.mapper = mapper;
 		this.json = json;
 		this.auditLog = auditLog;
+		this.anchoring = anchoring;
+		this.reports = reports;
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
 	}
@@ -85,7 +96,9 @@ public class RecordExportService {
 					issue.detail());
 			throw new IntegrityViolationException();
 		});
-		write(plan, target.open("registro-%06d.zip".formatted(record.getNumber())));
+		Optional<AnchorProof> proof = anchoring.find(AnchorSubject.record(record.getId())).filter(AnchorProof::anchored);
+		Optional<byte[]> report = proof.isPresent() ? reports.storedBytes(organizationId, record.getId()) : Optional.empty();
+		write(plan, proof, report, target.open("registro-%06d.zip".formatted(record.getNumber())));
 		auditLog.recordSuccess(RecordsAuditOperation.EXPORTACAO_ZIP, userId, record.getId());
 	}
 
@@ -96,7 +109,8 @@ public class RecordExportService {
 	}
 
 	/** O ZIP só é finalizado (diretório central) se todos os arquivos conferirem durante a cópia. */
-	private void write(Plan plan, OutputStream target) throws IOException {
+	private void write(Plan plan, Optional<AnchorProof> proof, Optional<byte[]> report, OutputStream target)
+			throws IOException {
 		ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(target, 8192), StandardCharsets.UTF_8);
 		StringBuilder checksums = new StringBuilder();
 		for (ContentRecordFile file : plan.files()) {
@@ -123,8 +137,42 @@ public class RecordExportService {
 		zip.putNextEntry(new ZipEntry(CHECKSUMS));
 		zip.write(checksums.toString().getBytes(StandardCharsets.UTF_8));
 		zip.closeEntry();
+		if (proof.isPresent()) {
+			writeAnchoring(zip, proof.get(), report);
+		}
+		else {
+			entry(zip, "ANCORAGEM_PENDENTE.txt", (EvidenceVerification.PENDING).getBytes(StandardCharsets.UTF_8));
+		}
 		zip.finish();
 		zip.flush();
+	}
+
+	/**
+	 * ANC-05 (ADR-0005, item 5): tudo o que um perito precisa para conferir a evidência sem acesso ao Veridt. O
+	 * manifesto carimbado é o mesmo {@code manifesto.json} acima, envolvido pelos dados da instalação.
+	 */
+	private static void writeAnchoring(ZipOutputStream zip, AnchorProof proof, Optional<byte[]> report)
+			throws IOException {
+		if (report.isPresent()) {
+			entry(zip, RecordReportService.FILE_NAME, report.get());
+		}
+		entry(zip, ANCHORING_DIR + "manifesto-evidencia.json", proof.manifest());
+		entry(zip, ANCHORING_DIR + "carimbo.tsr", proof.timestampToken());
+		entry(zip, ANCHORING_DIR + "declaracao.json", proof.declaration());
+		entry(zip, ANCHORING_DIR + "declaracao.p7s", proof.signature());
+		if (proof.timestampCertificatesPem() != null) {
+			entry(zip, ANCHORING_DIR + "certificados/autoridade-carimbo.pem",
+					proof.timestampCertificatesPem().getBytes(StandardCharsets.UTF_8));
+		}
+		entry(zip, ANCHORING_DIR + "certificados/veridt.pem",
+				proof.signerCertificatesPem().getBytes(StandardCharsets.UTF_8));
+		entry(zip, "VERIFICAR.md", EvidenceVerification.INSTRUCTIONS.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
+		zip.putNextEntry(new ZipEntry(name));
+		zip.write(content);
+		zip.closeEntry();
 	}
 
 	private static void copy(InputStream input, OutputStream output) throws IOException {

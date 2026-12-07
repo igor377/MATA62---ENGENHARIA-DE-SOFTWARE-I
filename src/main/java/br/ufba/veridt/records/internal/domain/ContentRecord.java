@@ -132,6 +132,11 @@ public class ContentRecord {
 		return responsibleName;
 	}
 
+	/** CPF do responsável (P5): só para o relatório em PDF, nunca em JSON nem em log. */
+	public String getResponsibleCpf() {
+		return responsibleCpf;
+	}
+
 	public RecordStatus getStatus() {
 		return status;
 	}

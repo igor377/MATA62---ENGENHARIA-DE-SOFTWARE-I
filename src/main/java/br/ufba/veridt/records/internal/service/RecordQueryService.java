@@ -12,6 +12,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import br.ufba.veridt.anchoring.AnchorSubject;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.records.RecordNotFoundException;
 import br.ufba.veridt.records.RecordStatus;
 import br.ufba.veridt.records.internal.domain.ContentRecord;
@@ -34,12 +36,14 @@ public class RecordQueryService {
 	private final ContentRecordRepository records;
 	private final ContentRecordFileRepository files;
 	private final RecordsMapper mapper;
+	private final EvidenceAnchoring anchoring;
 
 	public RecordQueryService(ContentRecordRepository records, ContentRecordFileRepository files,
-			RecordsMapper mapper) {
+			RecordsMapper mapper, EvidenceAnchoring anchoring) {
 		this.records = records;
 		this.files = files;
 		this.mapper = mapper;
+		this.anchoring = anchoring;
 	}
 
 	/**
@@ -72,7 +76,8 @@ public class RecordQueryService {
 	public RecordDetailsResponse details(UUID organizationId, String id) {
 		ContentRecord record = records.findByIdAndOrganizationId(RecordIds.parse(id), organizationId)
 			.orElseThrow(RecordNotFoundException::new);
-		return mapper.toDetails(record, files.findByRecordIdOrderByPositionAsc(record.getId()));
+		return mapper.toDetails(record, files.findByRecordIdOrderByPositionAsc(record.getId()),
+				anchoring.find(AnchorSubject.record(record.getId())));
 	}
 
 	static String escapeLike(String value) {

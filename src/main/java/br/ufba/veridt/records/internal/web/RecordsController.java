@@ -19,6 +19,7 @@ import br.ufba.veridt.records.internal.dto.RecordDetailsResponse;
 import br.ufba.veridt.records.internal.dto.RecordPageResponse;
 import br.ufba.veridt.records.internal.service.RecordExportService;
 import br.ufba.veridt.records.internal.service.RecordQueryService;
+import br.ufba.veridt.records.internal.service.RecordReportService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -35,10 +36,12 @@ public class RecordsController {
 
 	private final RecordQueryService queries;
 	private final RecordExportService exports;
+	private final RecordReportService reports;
 
-	public RecordsController(RecordQueryService queries, RecordExportService exports) {
+	public RecordsController(RecordQueryService queries, RecordExportService exports, RecordReportService reports) {
 		this.queries = queries;
 		this.exports = exports;
+		this.reports = reports;
 	}
 
 	@RequiresPermission(Permission.CONSULTAR_REGISTROS)
@@ -66,6 +69,20 @@ public class RecordsController {
 		exports.export(OrganizationContext.require().organizationId(), CurrentUser.id(authentication), id,
 				fileName -> {
 			response.setContentType("application/zip");
+			response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+					ContentDisposition.attachment().filename(fileName).build().toString());
+			return response.getOutputStream();
+		});
+	}
+
+	/** REC-08: o relatório em PDF, guardado depois da ancoragem; antes dela, 409 {@code RELATORIO_PENDENTE}. */
+	@RequiresPermission(Permission.EXPORTAR_REGISTROS)
+	@GetMapping("/{id}/report")
+	public void report(Authentication authentication, @PathVariable String id, HttpServletResponse response)
+			throws IOException {
+		reports.download(OrganizationContext.require().organizationId(), CurrentUser.id(authentication), id,
+				fileName -> {
+			response.setContentType("application/pdf");
 			response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
 					ContentDisposition.attachment().filename(fileName).build().toString());
 			return response.getOutputStream();

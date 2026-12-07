@@ -32,6 +32,7 @@
 		<bouncycastle.version>1.84</bouncycastle.version>
 		<aws-sdk.version>2.57.13</aws-sdk.version>
 		<playwright.version>1.65.2</playwright.version>
+		<pdfbox.version>3.0.6</pdfbox.version>
 		<!-- Testes que precisam do Chromium do Playwright e do ffmpeg; rode com -Dgroups=navegador -DexcludedGroups=. -->
 		<excludedGroups>navegador</excludedGroups>
 	</properties>
@@ -45,6 +46,18 @@
 			<groupId>org.bouncycastle</groupId>
 			<artifactId>bcprov-jdk18on</artifactId>
 			<version>${bouncycastle.version}</version>
+		</dependency>
+		<dependency>
+			<!-- Carimbo do tempo RFC 3161 e assinatura CMS da ancoragem (ADR-0005). -->
+			<groupId>org.bouncycastle</groupId>
+			<artifactId>bcpkix-jdk18on</artifactId>
+			<version>${bouncycastle.version}</version>
+		</dependency>
+		<dependency>
+			<!-- Relatório do registro em PDF (REC-04, P8). -->
+			<groupId>org.apache.pdfbox</groupId>
+			<artifactId>pdfbox</artifactId>
+			<version>${pdfbox.version}</version>
 		</dependency>
 		<dependency>
 			<!-- Motor de captura (P2, SPK-01): Chromium headless e screencast pelo CDP. -->
@@ -238,6 +251,14 @@
 						</dependency>
 					</requiresUnpack>
 				</configuration>
+				<executions>
+					<!-- Versão do artefato no manifesto da evidência (ANC-06). -->
+					<execution>
+						<goals>
+							<goal>build-info</goal>
+						</goals>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>
