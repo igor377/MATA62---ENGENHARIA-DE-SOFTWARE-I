@@ -42,6 +42,10 @@ import br.ufba.veridt.shared.tenancy.TenancyProperties;
 @EnableConfigurationProperties({ IdentityProperties.class, TenancyProperties.class })
 public class SecurityConfig {
 
+	/** Rotas de notificação de pagamento (credits). */
+	private static final String PAYMENT_WEBHOOKS = "/api/payments/webhook/**";
+
+
 	// Argon2id com a configuração mínima recomendada pelo OWASP: 19 MiB e 2 iterações.
 	private static final int ARGON2_SALT_BYTES = 16;
 	private static final int ARGON2_HASH_BYTES = 32;
@@ -93,8 +97,11 @@ public class SecurityConfig {
 					"/api/auth/password-reset/confirm", "/api/auth/email-confirmation/confirm",
 					"/api/auth/email-confirmation/resend")
 			.permitAll()
+			// Notificações dos provedores de pagamento (CRE-05): sem sessão nem CSRF, autenticadas pela assinatura do
+			// provedor, conferida no módulo credits.
+			.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOKS).permitAll()
 			.anyRequest().authenticated())
-			.csrf(csrf -> csrf.spa())
+			.csrf(csrf -> csrf.spa().ignoringRequestMatchers(PAYMENT_WEBHOOKS))
 			.securityContext(context -> context.securityContextRepository(securityContextRepository))
 			.formLogin(AbstractHttpConfigurer::disable)
 			.logout(AbstractHttpConfigurer::disable)

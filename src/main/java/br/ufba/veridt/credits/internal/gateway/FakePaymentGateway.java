@@ -1,6 +1,7 @@
 package br.ufba.veridt.credits.internal.gateway;
 
-import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -9,11 +10,11 @@ import br.ufba.veridt.credits.internal.config.PaymentProperties;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 
 /**
- * Provedor falso, para desenvolvimento e testes até o CRE-04: devolve dados de cobrança fictícios, sem chamada
- * externa, e nunca aprova nada. O pedido continua pendente até uma confirmação.
+ * Provedor falso, para desenvolvimento e testes: devolve dados de cobrança fictícios, sem chamada externa, e não conhece
+ * pagamento nenhum. O pedido continua pendente até a simulação decidir ou a reconciliação o expirar.
  */
 @Component
-@ConditionalOnProperty(name = "veridt.payment.provider", havingValue = "fake", matchIfMissing = true)
+@ConditionalOnProperty(name = "veridt.payment.provider", havingValue = PaymentProperties.FAKE, matchIfMissing = true)
 public class FakePaymentGateway implements PaymentGateway {
 
 	/** PNG transparente de 1x1 pixel: só ocupa o lugar do QR Code. */
@@ -31,11 +32,20 @@ public class FakePaymentGateway implements PaymentGateway {
 		String externalId = "fake-" + request.purchaseId();
 		if (request.method() == PaymentMethod.PIX) {
 			String copyPaste = "PIX-FICTICIO-VERIDT-" + request.purchaseId() + "-" + request.amount().toPlainString();
-			Instant expiresAt = Instant.now().plus(properties.pixValidity());
 			return new PaymentSession(externalId, null,
-					new PaymentSession.PixCharge(PLACEHOLDER_QR_CODE, copyPaste, expiresAt));
+					new PaymentSession.PixCharge(PLACEHOLDER_QR_CODE, copyPaste, request.expiresAt()));
 		}
 		return new PaymentSession(externalId, properties.fakeReturnUrl() + "/" + request.purchaseId(), null);
+	}
+
+	@Override
+	public Optional<ProviderPayment> findPayment(String providerPaymentId) {
+		return Optional.empty();
+	}
+
+	@Override
+	public Optional<ProviderPayment> findByPurchase(UUID purchaseId) {
+		return Optional.empty();
 	}
 
 }

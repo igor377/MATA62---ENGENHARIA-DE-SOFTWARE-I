@@ -31,6 +31,7 @@ import org.springframework.test.context.TestConstructor;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.shared.tenancy.OrganizationTasks;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.credits.internal.domain.PaymentMethod;
@@ -51,7 +52,7 @@ import br.ufba.veridt.shared.audit.AuditRepository;
 
 @ApplicationModuleTest
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import({ TestcontainersConfiguration.class, CreditsModuleTests.TestBeans.class, AuditLog.class,
+@Import({ TestcontainersConfiguration.class, CreditsModuleTests.TestBeans.class, OrganizationTasks.class, AuditLog.class,
 		AuditRepository.class })
 class CreditsModuleTests {
 

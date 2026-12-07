@@ -4,23 +4,38 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.anchoring.internal.crypto.Pem;
+import br.ufba.veridt.anchoring.internal.crypto.SelfSigned;
+import br.ufba.veridt.credits.CreditLedger;
+import br.ufba.veridt.credits.internal.dto.ContractGrantRequest;
+import br.ufba.veridt.credits.internal.dto.ContractGrantResponse;
+import br.ufba.veridt.credits.internal.exception.PurchaseUnavailableException;
+import br.ufba.veridt.credits.internal.service.ContractCreditService;
+import br.ufba.veridt.credits.internal.service.PackageService;
+import br.ufba.veridt.credits.internal.service.PurchaseService;
 import br.ufba.veridt.identity.internal.domain.UserType;
 import br.ufba.veridt.identity.internal.dto.RegisterByInvitationRequest;
 import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
@@ -32,9 +47,14 @@ import br.ufba.veridt.organization.internal.service.OrganizationCreationService;
 
 /**
  * Instalação dedicada (TEN-09, TEN-10, P21): a subida cria a única organização, aqui uma instituição pública, e o
- * primeiro administrador; não há cadastro aberto nem organização pessoal.
+ * primeiro administrador; não há cadastro aberto nem organização pessoal. Os créditos vêm por contrato (IMP-02) e a
+ * ancoragem é remota (a subida recusa as implementações falsas no dedicado); nenhum teste aqui chama os serviços de
+ * ancoragem.
  */
-@SpringBootTest(properties = { "veridt.tenancy.mode=DEDICATED",
+@SpringBootTest(properties = { "veridt.tenancy.mode=DEDICATED", "veridt.payment.provider=contract",
+		"veridt.anchoring.tsa.provider=RFC3161", "veridt.anchoring.tsa.url=https://tsa.exemplo",
+		"veridt.anchoring.signer.provider=REMOTE", "veridt.anchoring.signer.url=https://assinatura.exemplo",
+		"veridt.anchoring.signer.token=credencial",
 		"veridt.tenancy.installation.organization-id=" + DedicatedModeTests.ORGANIZACAO,
 		"veridt.tenancy.installation.organization-type=INSTITUICAO_PUBLICA",
 		"veridt.tenancy.installation.organization-name=Defensoria Pública",
@@ -47,6 +67,16 @@ class DedicatedModeTests {
 
 	static final String ORGANIZACAO = "6a1d8f7e-3b2c-4d5e-8f90-1a2b3c4d5e6f";
 
+	/** Certificado da instalação emitido pela Veridt (ADR-0005, item 6), exigido no modo dedicado. */
+	@DynamicPropertySource
+	static void certificadoDaInstalacao(DynamicPropertyRegistry registry) throws Exception {
+		Path arquivo = Files.createTempFile("instalacao", ".pem");
+		arquivo.toFile().deleteOnExit();
+		Files.writeString(arquivo, Pem.write(List.of(
+				SelfSigned.create("Instalação de teste", KeyPurposeId.id_kp_clientAuth).certificate())));
+		registry.add("veridt.anchoring.installation-certificate", () -> arquivo.toString().replace('\\', '/'));
+	}
+
 	@MockitoBean
 	EmailSender emailSender;
 
@@ -54,13 +84,22 @@ class DedicatedModeTests {
 	private final ApplicationContext context;
 	private final RegistrationService registration;
 	private final OrganizationCreationService creation;
+	private final ContractCreditService contrato;
+	private final PurchaseService compras;
+	private final PackageService pacotes;
+	private final CreditLedger extrato;
 
 	DedicatedModeTests(@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate dono, ApplicationContext context,
-			RegistrationService registration, OrganizationCreationService creation) {
+			RegistrationService registration, OrganizationCreationService creation, ContractCreditService contrato,
+			PurchaseService compras, PackageService pacotes, CreditLedger extrato) {
 		this.dono = dono;
 		this.context = context;
 		this.registration = registration;
 		this.creation = creation;
+		this.contrato = contrato;
+		this.compras = compras;
+		this.pacotes = pacotes;
+		this.extrato = extrato;
 	}
 
 	@Test
@@ -138,6 +177,52 @@ class DedicatedModeTests {
 	void criarOrganizacaoERecusado() {
 		assertThatThrownBy(() -> creation.create(UUID.randomUUID(), "Outro", "ESCRITORIO"))
 			.isInstanceOf(OrganizationCreationUnavailableException.class);
+	}
+
+	/** IMP-02: o administrador concede créditos por contrato, com a mesma chave sem duplicar. */
+	@Test
+	void administradorConcedeCreditosPorContrato() {
+		UUID organizacao = UUID.fromString(ORGANIZACAO);
+		UUID admin = dono.queryForObject("SELECT id FROM usuario WHERE email = 'admin@exemplo.com'", UUID.class);
+		OrganizationContext naInstalacao = new OrganizationContext(organizacao, Role.ADMINISTRADOR);
+		int antes = OrganizationContext.callAs(naInstalacao, () -> extrato.balance(organizacao));
+		String chave = "contrato-" + UUID.randomUUID();
+		ContractGrantRequest pedido = new ContractGrantRequest(40, "  Cota do primeiro trimestre  ");
+
+		ContractCreditService.GrantResult primeira = OrganizationContext.callAs(naInstalacao,
+				() -> contrato.grant(organizacao, admin, chave, pedido));
+		ContractCreditService.GrantResult repetida = OrganizationContext.callAs(naInstalacao,
+				() -> contrato.grant(organizacao, admin, chave, pedido));
+
+		assertThat(primeira.created()).isTrue();
+		assertThat(primeira.grant().justification()).isEqualTo("Cota do primeiro trimestre");
+		assertThat(repetida.created()).isFalse();
+		assertThat(repetida.grant().id()).isEqualTo(primeira.grant().id());
+		assertThat(OrganizationContext.callAs(naInstalacao, () -> extrato.balance(organizacao))).isEqualTo(antes + 40);
+		assertThat(dono.queryForList("SELECT origem FROM movimentacao_credito WHERE referencia_id = ?", String.class,
+				primeira.grant().id()))
+			.containsExactly("CONTRATO");
+		assertThat(dono.queryForList("SELECT detalhe FROM auditoria WHERE operacao = 'CREDITOS_CONCEDIDOS_CONTRATO' "
+				+ "AND recurso_id = ?", String.class, primeira.grant().id()))
+			.hasSize(1)
+			.allSatisfy(detalhe -> assertThat(detalhe).isNull());
+		assertThat(OrganizationContext.callAs(naInstalacao, () -> contrato.latest(organizacao)))
+			.extracting(ContractGrantResponse::id)
+			.contains(primeira.grant().id());
+		assertThatThrownBy(() -> dono.update("UPDATE concessao_credito SET quantidade = 1 WHERE id = ?",
+				primeira.grant().id()))
+			.isInstanceOf(DataAccessException.class);
+	}
+
+	@Test
+	void semCompraOnlineComContrato() {
+		UUID organizacao = UUID.fromString(ORGANIZACAO);
+		UUID admin = dono.queryForObject("SELECT id FROM usuario WHERE email = 'admin@exemplo.com'", UUID.class);
+
+		assertThat(pacotes.listActive()).isEmpty();
+		assertThatThrownBy(() -> OrganizationContext.callAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+				() -> compras.create(organizacao, admin, "compra-1", null)))
+			.isInstanceOf(PurchaseUnavailableException.class);
 	}
 
 }
