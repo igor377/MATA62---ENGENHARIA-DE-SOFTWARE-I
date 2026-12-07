@@ -1,6 +1,7 @@
 package br.ufba.veridt.records;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static br.ufba.veridt.shared.tenancy.TenancyTestData.logado;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -9,18 +10,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -28,11 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,66 +39,21 @@ import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenancyTestData;
-import br.ufba.veridt.storage.FileStorage;
-import br.ufba.veridt.storage.InMemoryFileStorage;
 import br.ufba.veridt.storage.StoredFile;
 
 /** Rotas de registros pela cadeia real de filtros, com um storage em memória que o teste consegue adulterar. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import({ TestcontainersConfiguration.class, RecordsWebTests.TestBeans.class,
+@Import({ TestcontainersConfiguration.class, RecordsWebTestBeans.class,
 		TenancyTestData.TodosAdministradores.class })
 class RecordsWebTests {
 
 	private static final String SITE = "https://exemplo.com/";
 
-	/** Storage em memória em que o teste troca o conteúdo de um arquivo, como faria quem mexesse no bucket. */
-	static class TamperableFileStorage implements FileStorage {
-
-		private final InMemoryFileStorage delegate = new InMemoryFileStorage();
-
-		private final Set<String> tampered = ConcurrentHashMap.newKeySet();
-
-		void adulterar(String key) {
-			tampered.add(key);
-		}
-
-		@Override
-		public StoredFile store(String key, InputStream content) {
-			return delegate.store(key, content);
-		}
-
-		@Override
-		public InputStream open(String key) {
-			if (tampered.contains(key)) {
-				delegate.open(key);
-				return new ByteArrayInputStream("conteúdo adulterado".getBytes(StandardCharsets.UTF_8));
-			}
-			return delegate.open(key);
-		}
-
-		@Override
-		public Optional<StoredFile> find(String key) {
-			return delegate.find(key);
-		}
-
-	}
-
-	@TestConfiguration(proxyBeanMethods = false)
-	static class TestBeans {
-
-		@Bean
-		@Primary
-		TamperableFileStorage tamperableFileStorage() {
-			return new TamperableFileStorage();
-		}
-
-	}
-
 	private final MockMvc mvc;
 	private final RecordWriter writer;
-	private final TamperableFileStorage storage;
+	private final RecordsWebTestBeans.TamperableFileStorage storage;
 	private final JdbcTemplate jdbc;
 	private final JsonMapper json;
 
@@ -112,7 +62,7 @@ class RecordsWebTests {
 
 	private final TenancyTestData.OrganizacoesDeTeste organizacoes;
 
-	RecordsWebTests(MockMvc mvc, RecordWriter writer, TamperableFileStorage storage, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc,
+	RecordsWebTests(MockMvc mvc, RecordWriter writer, RecordsWebTestBeans.TamperableFileStorage storage, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc,
 			JsonMapper json, TenancyTestData.OrganizacoesDeTeste organizacoes) {
 		this.organizacoes = organizacoes;
 		this.mvc = mvc;
@@ -233,6 +183,7 @@ class RecordsWebTests {
 		StoredFile imagem = anexar(registro, RecordFileKind.IMAGEM, "image/png");
 		StoredFile video = anexar(registro, RecordFileKind.VIDEO, "video/webm");
 		naOrganizacaoDe(registro, () -> writer.complete(registro.id()));
+		esperarAncoragem(registro);
 
 		byte[] zip = mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
 			.andExpect(status().isOk())
@@ -245,7 +196,9 @@ class RecordsWebTests {
 
 		Map<String, byte[]> entradas = descompactar(zip);
 		assertThat(entradas.keySet()).containsExactly("imagem-0001.png", "video-0002.webm", "manifesto.json",
-				"SHA256SUMS");
+				"SHA256SUMS", "relatorio.pdf", "ancoragem/manifesto-evidencia.json", "ancoragem/carimbo.tsr",
+				"ancoragem/declaracao.json", "ancoragem/declaracao.p7s",
+				"ancoragem/certificados/autoridade-carimbo.pem", "ancoragem/certificados/veridt.pem", "VERIFICAR.md");
 		assertThat(sha256(entradas.get("imagem-0001.png"))).isEqualTo(imagem.sha256());
 		assertThat(new String(entradas.get("SHA256SUMS"), StandardCharsets.UTF_8))
 			.isEqualTo(imagem.sha256() + "  imagem-0001.png\n" + video.sha256() + "  video-0002.webm\n");
@@ -286,6 +239,8 @@ class RecordsWebTests {
 		anexar(registro, RecordFileKind.IMAGEM, "image/png");
 		StoredFile segundo = anexar(registro, RecordFileKind.IMAGEM, "image/png");
 		naOrganizacaoDe(registro, () -> writer.complete(registro.id()));
+		// O relatório é gerado depois da ancoragem e também confere os arquivos: adultera só depois dele.
+		esperarRelatorio(registro);
 		storage.adulterar(segundo.key());
 
 		mvc.perform(get("/api/records/" + registro.id() + "/export").with(logado(ana)))
@@ -298,6 +253,20 @@ class RecordsWebTests {
 				WHERE recurso_id = ? AND operacao = 'VERIFICACAO_INTEGRIDADE'
 				""", String.class, registro.id())).containsExactly("FALHA:ARQUIVO_DIVERGENTE:2");
 		assertThat(auditoria(registro, "EXPORTACAO_ZIP")).isEmpty();
+	}
+
+	/** A ancoragem roda depois do commit, em outra thread, com a autoridade e a assinatura em memória. */
+	private void esperarAncoragem(RecordRef registro) {
+		await().pollInterval(Duration.ofMillis(500)).atMost(Duration.ofSeconds(20))
+			.until(() -> "ANCORADA".equals(jdbc.queryForObject(
+					"SELECT estado FROM ancoragem WHERE tipo = 'REGISTRO' AND referencia_id = ?", String.class,
+					registro.id())));
+	}
+
+	private void esperarRelatorio(RecordRef registro) {
+		await().pollInterval(Duration.ofMillis(500)).atMost(Duration.ofSeconds(20))
+			.until(() -> jdbc.queryForObject("SELECT COUNT(*) FROM relatorio_registro WHERE registro_id = ?",
+					Integer.class, registro.id()) == 1);
 	}
 
 	/** Registro feito pelo membro na organização ativa dele. */
