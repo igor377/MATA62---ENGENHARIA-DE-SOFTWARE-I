@@ -1,6 +1,7 @@
 package br.ufba.veridt.records.internal.service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -9,6 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import br.ufba.veridt.anchoring.AnchorSubject;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.records.NewRecord;
 import br.ufba.veridt.records.NewRecordFile;
 import br.ufba.veridt.records.RecordClosedException;
@@ -22,6 +25,7 @@ import br.ufba.veridt.records.RecordRef;
 import br.ufba.veridt.records.RecordStatus;
 import br.ufba.veridt.records.RecordWriter;
 import br.ufba.veridt.records.internal.audit.RecordsAuditOperation;
+import br.ufba.veridt.records.internal.mapper.RecordsMapper;
 import br.ufba.veridt.records.internal.domain.ContentRecord;
 import br.ufba.veridt.records.internal.domain.ContentRecordFile;
 import br.ufba.veridt.records.internal.repository.ContentRecordFileRepository;
@@ -42,13 +46,17 @@ public class RecordWriterService implements RecordWriter {
 	private final ContentRecordFileRepository files;
 	private final FileStorage storage;
 	private final AuditLog auditLog;
+	private final EvidenceAnchoring anchoring;
+	private final RecordsMapper mapper;
 
 	public RecordWriterService(ContentRecordRepository records, ContentRecordFileRepository files,
-			FileStorage storage, AuditLog auditLog) {
+			FileStorage storage, AuditLog auditLog, EvidenceAnchoring anchoring, RecordsMapper mapper) {
 		this.records = records;
 		this.files = files;
 		this.storage = storage;
 		this.auditLog = auditLog;
+		this.anchoring = anchoring;
+		this.mapper = mapper;
 	}
 
 	@Override
@@ -112,12 +120,28 @@ public class RecordWriterService implements RecordWriter {
 		try {
 			if (record.finish(target, Instant.now())) {
 				auditLog.recordSuccess(operation, record.getUserId(), record.getId());
+				requestAnchoring(record);
 			}
 		}
 		catch (RecordClosedException ex) {
 			auditLog.recordFailure(operation, record.getUserId(), record.getId(), "REGISTRO_ENCERRADO");
 			throw ex;
 		}
+	}
+
+	/**
+	 * ANC-03: o manifesto do registro encerrado (o mesmo do ZIP) é ancorado fora da instalação. Só grava o pedido, na
+	 * mesma transação; o carimbo e a assinatura vêm depois, e a falta deles nunca impede o registro de encerrar. Um
+	 * registro sem arquivos (a captura falhou antes da primeira imagem) e os anteriores à V12, sem organização, não
+	 * têm o que ancorar.
+	 */
+	private void requestAnchoring(ContentRecord record) {
+		List<ContentRecordFile> attached = files.findByRecordIdOrderByPositionAsc(record.getId());
+		if (record.getOrganizationId() == null || attached.isEmpty()) {
+			return;
+		}
+		anchoring.request(record.getOrganizationId(), AnchorSubject.record(record.getId()),
+				mapper.toManifest(record, attached));
 	}
 
 	/** Nome gerado pelo sistema, usado no ZIP e no relatório: {@code imagem-0001.png}, {@code video-0002.webm}. */

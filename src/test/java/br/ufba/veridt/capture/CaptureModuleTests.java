@@ -28,6 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.capture.internal.domain.CaptureType;
 import br.ufba.veridt.capture.internal.engine.CaptureEngine;
 import br.ufba.veridt.capture.internal.engine.FakeCaptureEngine;
@@ -73,6 +74,10 @@ class CaptureModuleTests {
 
 	@MockitoBean
 	EmailSender emailSender;
+
+	/** A ancoragem não é dependência direta da captura; o pedido dela é coberto em RecordsModuleTests. */
+	@MockitoBean
+	EvidenceAnchoring anchoring;
 
 	private final CaptureService captures;
 	private final CaptureSteps steps;

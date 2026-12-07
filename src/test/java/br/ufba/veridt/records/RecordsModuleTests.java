@@ -2,6 +2,10 @@ package br.ufba.veridt.records;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -26,8 +30,11 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.TestConstructor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.anchoring.AnchorSubject;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
@@ -56,6 +63,10 @@ class RecordsModuleTests {
 	}
 
 	private static final String SITE = "https://exemplo.com/pagina";
+
+	/** A ancoragem é outro módulo: aqui só se confere o pedido. */
+	@MockitoBean
+	EvidenceAnchoring anchoring;
 
 	private final RecordWriter writer;
 	private final FileStorage storage;
@@ -100,6 +111,15 @@ class RecordsModuleTests {
 				registro.id());
 		assertThat(linha.get("status")).isEqualTo("CONCLUIDO");
 		assertThat(linha.get("finalizado_em")).isNotNull();
+		verify(anchoring).request(eq(organizacao), eq(AnchorSubject.record(registro.id())), any());
+	}
+
+	@Test
+	void registroSemArquivosNaoPedeAncoragem() {
+		RecordRef registro = iniciar();
+		writer.interrupt(registro.id());
+
+		verify(anchoring, never()).request(any(), eq(AnchorSubject.record(registro.id())), any());
 	}
 
 	@Test

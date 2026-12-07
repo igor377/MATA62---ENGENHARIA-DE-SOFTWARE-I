@@ -81,7 +81,8 @@ class RowLevelSecurityTests {
 
 		assertThat(tabelas).extracting(linha -> linha.get("tabela"))
 			.contains("saldo_organizacao", "movimentacao_credito", "pedido_credito", "registro", "arquivo_registro",
-					"membro_organizacao", "convite_organizacao", "auditoria", "auditoria_origem", "sessao_captura");
+					"membro_organizacao", "convite_organizacao", "auditoria", "auditoria_origem", "sessao_captura", "ancoragem",
+					"relatorio_registro");
 		assertThat(tabelas).allSatisfy(linha -> assertThat(linha)
 			.as("RLS de %s", linha.get("tabela"))
 			.containsEntry("ativo", true)
