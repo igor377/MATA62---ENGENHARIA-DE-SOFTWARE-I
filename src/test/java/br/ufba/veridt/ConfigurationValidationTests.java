@@ -35,6 +35,10 @@ class ConfigurationValidationTests {
 			"veridt.tenancy.installation.admin-email=admin@exemplo.com",
 			"veridt.tenancy.installation.admin-cpf=52998224725" };
 
+	private static final String[] MERCADO_PAGO = { "veridt.payment.provider=mercadopago",
+			"veridt.payment.mercadopago.access-token=TEST-token", "veridt.payment.mercadopago.webhook-secret=segredo",
+			"veridt.payment.mercadopago.notification-url=https://veridt.exemplo/api/payments/webhook/mercadopago" };
+
 	private final ApplicationContextRunner creditos = new ApplicationContextRunner()
 		.withUserConfiguration(CreditsConfig.class);
 
@@ -56,10 +60,35 @@ class ConfigurationValidationTests {
 
 	@Test
 	void simulacaoComProvedorRealNaoSobe() {
-		creditos.withPropertyValues("veridt.payment.simulation-enabled=true", "veridt.payment.provider=mercado-pago")
+		creditos.withPropertyValues("veridt.payment.simulation-enabled=true")
+			.withPropertyValues(MERCADO_PAGO)
 			.run(context -> assertThat(context).hasFailed()
 				.getFailure()
 				.hasStackTraceContaining("veridt.payment.simulation-enabled"));
+	}
+
+	/** IMP-02 (P19): dedicado ⇔ contrato; o Mercado Pago precisa das credenciais. */
+	@Test
+	void provedorDePagamentoCombinaComOModo() {
+		creditos.withPropertyValues("veridt.tenancy.mode=DEDICATED")
+			.withPropertyValues(INSTALACAO)
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("O modo dedicado exige veridt.payment.provider=contract"));
+		creditos.withPropertyValues("veridt.tenancy.mode=DEDICATED", "veridt.payment.provider=contract")
+			.withPropertyValues(INSTALACAO)
+			.run(context -> assertThat(context).hasNotFailed());
+		creditos.withPropertyValues("veridt.payment.provider=contract")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("só é permitido no modo dedicado"));
+		creditos.withPropertyValues("veridt.payment.provider=mercadopago")
+			.run(context -> assertThat(context).hasFailed()
+				.getFailure()
+				.hasStackTraceContaining("veridt.payment.mercadopago.access-token"));
+		creditos.withPropertyValues(MERCADO_PAGO).run(context -> assertThat(context).hasNotFailed());
+		creditos.withPropertyValues("veridt.payment.provider=boleto")
+			.run(context -> assertThat(context).hasFailed());
 	}
 
 	@Test

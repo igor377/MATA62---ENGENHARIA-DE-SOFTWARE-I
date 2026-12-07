@@ -79,4 +79,8 @@ public class BillingInfo {
 		return email;
 	}
 
+	public String getCpf() {
+		return cpf;
+	}
+
 }

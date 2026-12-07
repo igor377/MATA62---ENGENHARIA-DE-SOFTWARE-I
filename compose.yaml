@@ -114,6 +114,15 @@ services:
       - INVITATION_VALIDITY=${INVITATION_VALIDITY:-7d}
       # Só em desenvolvimento: permite aprovar o próprio pedido de créditos sem provedor de pagamento.
       - PAYMENT_SIMULATION_ENABLED=${PAYMENT_SIMULATION_ENABLED:-true}
+      # fake, mercadopago ou contract (o modo dedicado exige contract).
+      - PAYMENT_PROVIDER=${PAYMENT_PROVIDER:-fake}
+      - PAYMENT_PIX_VALIDITY=${PAYMENT_PIX_VALIDITY:-30m}
+      - PAYMENT_CHECKOUT_VALIDITY=${PAYMENT_CHECKOUT_VALIDITY:-24h}
+      - PAYMENT_RECONCILIATION_INTERVAL=${PAYMENT_RECONCILIATION_INTERVAL:-PT10M}
+      - MERCADOPAGO_ACCESS_TOKEN=${MERCADOPAGO_ACCESS_TOKEN:-}
+      - MERCADOPAGO_WEBHOOK_SECRET=${MERCADOPAGO_WEBHOOK_SECRET:-}
+      - MERCADOPAGO_NOTIFICATION_URL=${MERCADOPAGO_NOTIFICATION_URL:-}
+      - MERCADOPAGO_RETURN_URL=${MERCADOPAGO_RETURN_URL:-http://localhost:3000/creditos/pagamento}
       - S3_ENDPOINT=http://seaweedfs:8333
       - S3_ACCESS_KEY=${S3_ACCESS_KEY:-veridt}
       - S3_SECRET_KEY=${S3_SECRET_KEY:-veridt-dev-secret}

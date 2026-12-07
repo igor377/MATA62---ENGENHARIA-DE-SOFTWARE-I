@@ -21,7 +21,7 @@ Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.m
 - **Notificação:** envio assíncrono e confiável de e-mails.
 - **Armazenamento:** gravação de arquivos com SHA-256 e proteção contra sobrescrita.
 
-- **Créditos (REQ 05 e 07, parcial):** pacotes, saldo com extrato, pedidos de compra e confirmação de pagamento. Ainda sem provedor de pagamento: o Mercado Pago e o Pix entram no CRE-04 e no CRE-05.
+- **Créditos (REQ 05 a 07):** pacotes, saldo com extrato, compra pelo Mercado Pago (Pix e cartão, sandbox), confirmação pelo webhook assinado e reconciliação dos pedidos pendentes. Na instalação dedicada não há compra: o administrador concede créditos por contrato.
 
 - **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes, relatório em PDF (REQ 14) e exportação em ZIP com verificação de integridade.
 
@@ -143,7 +143,14 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `ANCHORING_SIGNER_URL`, `ANCHORING_SIGNER_TOKEN` | vazias | Endereço do serviço de assinatura remoto e a credencial desta instalação nele |
 | `ANCHORING_RETRY_INTERVAL`, `ANCHORING_MAX_BACKOFF` | `PT1M`, `PT1H` | Intervalo das novas tentativas de ancoragem e a maior espera entre duas tentativas da mesma evidência |
 | `ANCHORING_AUDIT_INTERVAL` | `PT24H` | Intervalo da ancoragem da cabeça das cadeias de auditoria |
+| `PAYMENT_PROVIDER` | `fake` | `fake` (desenvolvimento), `mercadopago` (compra online) ou `contract` (créditos concedidos pelo administrador). O modo dedicado exige `contract`, e o compartilhado o recusa |
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
+| `PAYMENT_PIX_VALIDITY`, `PAYMENT_CHECKOUT_VALIDITY` | `30m`, `24h` | Prazo para pagar um pedido Pix e um de cartão; depois, a reconciliação o expira |
+| `PAYMENT_RECONCILIATION_INTERVAL` | `PT10M` | Intervalo da reconciliação dos pedidos pendentes com o provedor |
+| `MERCADOPAGO_ACCESS_TOKEN` | vazio | Credencial da conta do Mercado Pago (no sandbox, o do ambiente **Teste** da aplicação). **Nunca no repositório** |
+| `MERCADOPAGO_WEBHOOK_SECRET` | vazio | Segredo da assinatura das notificações, do painel do Mercado Pago. **Nunca no repositório** |
+| `MERCADOPAGO_NOTIFICATION_URL` | vazio | Endereço público do webhook, terminando em `/api/payments/webhook/mercadopago` (em desenvolvimento, um túnel como o ngrok) |
+| `MERCADOPAGO_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout leva de volta, seguida do ID do pedido |
 | `MAIL_FROM` | `no-reply@veridt.local` | Remetente dos e-mails |
 | `MAIL_THREADS` | `2` | Envios de e-mail simultâneos |
 | `MAIL_SENSITIVE_CLEANUP_INTERVAL` | `PT5M` | Intervalo da limpeza dos e-mails com token já enviados |
@@ -187,6 +194,9 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `GET /api/credits/payments` | Logado | Pedidos do usuário, do mais recente para o mais antigo (`page`, `size` até 50) |
 | `GET /api/credits/payments/{id}` | Logado | Um pedido do usuário; o de outro usuário responde 404 |
 | `POST /api/credits/payments/{id}/simulation` | Logado, só em desenvolvimento | Aprova ou recusa o próprio pedido (`{"approved": true}`). Só existe com `PAYMENT_SIMULATION_ENABLED=true` |
+| `POST /api/payments/webhook/mercadopago` | Público, assinado pelo Mercado Pago | Notificação de pagamento. Sem `x-signature` válido responde 401 `NOTIFICACAO_INVALIDA`. Só existe com `PAYMENT_PROVIDER=mercadopago` |
+| `POST /api/credits/grants` | Administrador, só com `PAYMENT_PROVIDER=contract` | Concede créditos por contrato (`{"quantity": 100, "justification": "..."}`). Exige `Idempotency-Key`: repetir a chave devolve a mesma concessão (200) |
+| `GET /api/credits/grants` | Logado, só com `PAYMENT_PROVIDER=contract` | As 50 concessões mais recentes da organização |
 | `GET /api/records` | Logado | Registros do usuário, do mais recente para o mais antigo (`page`, `size` até 50, `status`, `q` no título e na URL, `from` em ISO 8601) |
 | `GET /api/records/{id}` | Logado | Detalhes: tipos de dados, número de imagens e vídeos, responsável, arquivos com SHA-256 e a ancoragem (`anchoring`: `PENDENTE` ou `ANCORADA`, e `anchoredAt`). O de outro usuário responde 404 |
 | `GET /api/records/{id}/export` | Logado | ZIP com os arquivos, `manifesto.json` e `SHA256SUMS`; depois da ancoragem, também o relatório, as provas em `ancoragem/` e o `VERIFICAR.md`. Registro em andamento responde 409; arquivo alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
@@ -196,6 +206,10 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 **Confirmação de e-mail:** o cadastro envia um link para `CONFIRMATION_URL?token=...`. A página do frontend envia esse token por `POST` para `/api/auth/email-confirmation/confirm`, e só então o login é liberado. O link vale 24 horas e só pode ser usado uma vez; o banco guarda apenas o SHA-256 do token. Contas não confirmadas em 7 dias são apagadas. Redefinir a senha também confirma o e-mail.
 
 **Créditos:** o valor do pedido vem sempre do pacote, no servidor. O saldo nunca fica negativo, mesmo com débitos simultâneos, e cada movimentação tem uma chave de idempotência. A aprovação de um pagamento concede os créditos e envia o e-mail de compra uma única vez. Saldo insuficiente responde 402 `SALDO_INSUFICIENTE`.
+
+**Pagamento (Mercado Pago):** o pedido é gravado primeiro, e só depois do commit a cobrança é criada no Mercado Pago (Pix: QR Code e copia-e-cola; cartão: endereço do Checkout Pro). O ID do pedido é a referência externa e a chave de idempotência no Mercado Pago. Se ele não responder, a compra devolve 503 `PAGAMENTO_INDISPONIVEL` sem cobrar nada; repetir com a mesma `Idempotency-Key` tenta de novo. O webhook confere a assinatura e consulta o pagamento no próprio Mercado Pago, sem confiar no corpo da notificação; os créditos só saem se o valor pago for igual ao do pedido (senão, `VALOR_DIVERGENTE` na auditoria). No cartão, uma tentativa recusada não encerra o pedido, porque o cliente pode tentar outro cartão até o prazo. A cada `PAYMENT_RECONCILIATION_INTERVAL`, a reconciliação confirma pagamentos que o webhook perdeu e expira os pedidos vencidos; com o Mercado Pago fora do ar, nada expira nessa rodada. Um Pix pago depois de o pedido expirar ainda gera os créditos, porque o dinheiro entrou. Para testar no sandbox: use o Access Token do ambiente Teste da aplicação, exponha a aplicação por um túnel e cadastre o endereço do webhook no painel do Mercado Pago.
+
+**Créditos por contrato (modo dedicado):** a instituição não compra créditos. O administrador os concede como cota interna, com justificativa, e cada concessão entra no extrato com origem `CONTRATO` e na auditoria. A Veridt fatura pelo consumo contado no serviço de assinatura, não por este saldo. A compra responde 422 `COMPRA_INDISPONIVEL` e a lista de pacotes vem vazia.
 
 **Registros:** o status é `EM_ANDAMENTO`, `CONCLUIDO` ou `INTERROMPIDO`; um registro interrompido mantém e exporta as partes já salvas. Arquivos anexados não podem ser alterados nem apagados, e um registro encerrado não recebe arquivos: o próprio banco recusa. Antes do ZIP, cada arquivo é relido e tem o SHA-256 recalculado; se algum não conferir, nada é enviado e a falha vai para a auditoria.
 
