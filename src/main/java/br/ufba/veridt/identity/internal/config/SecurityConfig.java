@@ -39,7 +39,7 @@ import br.ufba.veridt.shared.tenancy.TenancyProperties;
  * {@code XSRF-TOKEN} lido pelo frontend e devolvido no cabeçalho {@code X-XSRF-TOKEN}.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({ IdentityProperties.class, TenancyProperties.class })
+@EnableConfigurationProperties({ IdentityProperties.class, RateLimitProperties.class, TenancyProperties.class })
 public class SecurityConfig {
 
 	/** Rotas de notificação de pagamento (credits). */

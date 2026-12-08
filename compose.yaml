@@ -110,6 +110,7 @@ services:
       - CONFIRMATION_URL=${CONFIRMATION_URL:-http://localhost:3000/confirmar-email}
       - CONFIRMATION_TOKEN_VALIDITY=${CONFIRMATION_TOKEN_VALIDITY:-24h}
       - UNCONFIRMED_ACCOUNT_RETENTION=${UNCONFIRMED_ACCOUNT_RETENTION:-7d}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-}
       - INVITATION_URL=${INVITATION_URL:-http://localhost:3000/convite}
       - INVITATION_VALIDITY=${INVITATION_VALIDITY:-7d}
       # Só em desenvolvimento: permite aprovar o próprio pedido de créditos sem provedor de pagamento.

@@ -120,6 +120,7 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `CONFIRMATION_URL` | `http://localhost:3000/confirmar-email` | Página do frontend que recebe o link de confirmação de e-mail e envia o token ao backend |
 | `CONFIRMATION_TOKEN_VALIDITY` | `24h` | Validade do link de confirmação de e-mail |
 | `UNCONFIRMED_ACCOUNT_RETENTION` | `7d` | Tempo até uma conta sem e-mail confirmado ser apagada, liberando o e-mail e o CPF |
+| `SESSION_COOKIE_SECURE` | vazio | `true` em produção: o cookie `SESSION` só trafega por HTTPS. Necessário quando o TLS termina num proxy |
 | `INVITATION_URL` | `http://localhost:3000/convite` | Página do frontend que recebe o link do convite de organização |
 | `INVITATION_VALIDITY` | `7d` | Validade do convite |
 | `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção.** A aplicação não sobe com ela ligada no modo dedicado ou com outro provedor que não o falso |
@@ -203,6 +204,8 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `GET /api/records/{id}/report` | Logado | Relatório em PDF do registro ancorado. Ainda não ancorado responde 409 `RELATORIO_PENDENTE`; relatório alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
 | `GET /actuator/health` | Público | Saúde da aplicação |
 
+**Limites de tentativas:** em 15 minutos, 5 senhas erradas de uma conta vindas do mesmo endereço, 30 de um endereço ou 50 de uma conta bloqueiam o login com 429 `MUITAS_TENTATIVAS` e o cabeçalho `Retry-After`, com e-mail cadastrado ou não. A redefinição de senha envia no máximo um link por minuto e 5 por hora para o mesmo e-mail (a resposta continua 202) e aceita 20 pedidos por hora de um endereço. Os contadores ficam na memória e zeram ao reiniciar. Os limites mudam por `veridt.rate-limit.*`. O endereço é o mesmo da auditoria: atrás de um proxy, configure `TRUSTED_PROXIES`, senão todos os usuários contam como um só.
+
 **Confirmação de e-mail:** o cadastro envia um link para `CONFIRMATION_URL?token=...`. A página do frontend envia esse token por `POST` para `/api/auth/email-confirmation/confirm`, e só então o login é liberado. O link vale 24 horas e só pode ser usado uma vez; o banco guarda apenas o SHA-256 do token. Contas não confirmadas em 7 dias são apagadas. Redefinir a senha também confirma o e-mail.
 
 **Créditos:** o valor do pedido vem sempre do pacote, no servidor. O saldo nunca fica negativo, mesmo com débitos simultâneos, e cada movimentação tem uma chave de idempotência. A aprovação de um pagamento concede os créditos e envia o e-mail de compra uma única vez. Saldo insuficiente responde 402 `SALDO_INSUFICIENTE`.
@@ -238,6 +241,14 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 - O nome e o CPF do responsável são copiados da sessão para o registro no início da captura. A instalação roda numa única instância: duas instâncias disputariam a recuperação das capturas ao subir.
 
 **CSRF:** todo `POST`, `PUT` e `DELETE` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
+
+## Antes de expor em produção
+
+- `PAYMENT_SIMULATION_ENABLED=false` e `PAYMENT_PROVIDER` diferente de `fake` (`mercadopago`, ou `contract` no modo dedicado).
+- Redes privadas bloqueadas na captura (padrão) e, na saída do container, sem acesso à rede interna: o DNS pode mudar entre a checagem e a conexão do Chromium.
+- `CAPTURE_ALLOWED_ORIGINS` com o endereço real do frontend.
+- `SESSION_COOKIE_SECURE=true` e `TRUSTED_PROXIES` com o proxy da frente.
+- Cabeçalhos de segurança no servidor que entrega o frontend (o Nginx do repositório do front já os envia; sob HTTPS, acrescente `Strict-Transport-Security`).
 
 ## Testes
 
