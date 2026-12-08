@@ -22,6 +22,7 @@ import br.ufba.veridt.identity.internal.exception.EmailNotConfirmedException;
 import br.ufba.veridt.identity.internal.exception.InvalidCredentialsException;
 import br.ufba.veridt.identity.internal.repository.UserRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.error.exception.TooManyRequestsException;
 import br.ufba.veridt.shared.session.ResponsiblePerson;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,6 +34,7 @@ public class AuthenticationService {
 
 	private static final String CREDENCIAIS_INVALIDAS = "CREDENCIAIS_INVALIDAS";
 	private static final String EMAIL_NAO_CONFIRMADO = "EMAIL_NAO_CONFIRMADO";
+	private static final String LIMITE_DE_TENTATIVAS = "LIMITE_DE_TENTATIVAS";
 
 	private final AuthenticationManager authenticationManager;
 	private final SessionAuthenticationStrategy sessionStrategy;
@@ -42,11 +44,12 @@ public class AuthenticationService {
 	private final ObjectProvider<MembershipProvider> memberships;
 	private final AuditLog auditLog;
 	private final ResponsiblePersons responsiblePersons;
+	private final LoginThrottle throttle;
 
 	public AuthenticationService(AuthenticationManager authenticationManager,
 			SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository contextRepository,
 			LogoutHandler logoutHandler, UserRepository users, ObjectProvider<MembershipProvider> memberships,
-			AuditLog auditLog, ResponsiblePersons responsiblePersons) {
+			AuditLog auditLog, ResponsiblePersons responsiblePersons, LoginThrottle throttle) {
 		this.authenticationManager = authenticationManager;
 		this.sessionStrategy = sessionStrategy;
 		this.contextRepository = contextRepository;
@@ -55,10 +58,13 @@ public class AuthenticationService {
 		this.memberships = memberships;
 		this.auditLog = auditLog;
 		this.responsiblePersons = responsiblePersons;
+		this.throttle = throttle;
 	}
 
 	public void login(LoginRequest credentials, HttpServletRequest request, HttpServletResponse response) {
+		requireAttemptAvailable(credentials.email());
 		Authentication authentication = authenticate(credentials);
+		throttle.succeeded(credentials.email());
 		requireConfirmedEmail(userId(authentication));
 		// Troca o ID da sessão e o token CSRF, impedindo a fixação de sessão.
 		sessionStrategy.onAuthentication(authentication, request, response);
@@ -86,10 +92,25 @@ public class AuthenticationService {
 		catch (AuthenticationException ex) {
 			// A auditoria guarda de quem é a conta atacada, se existir; o e-mail digitado nunca é gravado. A resposta
 			// ao cliente é a mesma nos dois casos.
-			UUID target = users.findByEmail(User.normalizeEmail(credentials.email())).map(User::getId).orElse(null);
+			UUID target = accountOf(credentials.email());
 			auditLog.recordFailure(IdentityAuditOperation.LOGIN, target, CREDENCIAIS_INVALIDAS);
 			throw new InvalidCredentialsException();
 		}
+	}
+
+	/** Recusa antes de conferir a senha; só a primeira recusa de cada bloqueio vai para a auditoria. */
+	private void requireAttemptAvailable(String email) {
+		AttemptLimiter.Decision decision = throttle.acquire(email);
+		if (!decision.allowed()) {
+			if (decision.firstRejection()) {
+				auditLog.recordFailure(IdentityAuditOperation.LOGIN, accountOf(email), LIMITE_DE_TENTATIVAS);
+			}
+			throw new TooManyRequestsException(decision.retryAfter());
+		}
+	}
+
+	private UUID accountOf(String email) {
+		return users.findByEmail(User.normalizeEmail(email)).map(User::getId).orElse(null);
 	}
 
 	/**

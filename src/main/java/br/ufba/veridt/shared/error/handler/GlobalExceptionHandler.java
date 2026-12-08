@@ -23,6 +23,7 @@ import br.ufba.veridt.shared.error.exception.ForbiddenException;
 import br.ufba.veridt.shared.error.exception.PaymentRequiredException;
 import br.ufba.veridt.shared.error.exception.ResourceNotFoundException;
 import br.ufba.veridt.shared.error.exception.ServiceUnavailableException;
+import br.ufba.veridt.shared.error.exception.TooManyRequestsException;
 import br.ufba.veridt.shared.error.exception.UnauthorizedException;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
@@ -48,6 +49,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(ServiceUnavailableException.class)
 	ResponseEntity<ErrorResponse> handleServiceUnavailable(ServiceUnavailableException ex) {
 		return businessError(HttpStatus.SERVICE_UNAVAILABLE, ex);
+	}
+
+	@ExceptionHandler(TooManyRequestsException.class)
+	ResponseEntity<ErrorResponse> handleTooManyRequests(TooManyRequestsException ex) {
+		ResponseEntity<ErrorResponse> response = businessError(HttpStatus.TOO_MANY_REQUESTS, ex);
+		long seconds = Math.max(1, ex.getRetryAfter().toSeconds());
+		return ResponseEntity.status(response.getStatusCode())
+			.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+			.body(response.getBody());
 	}
 
 	@ExceptionHandler(PaymentRequiredException.class)
