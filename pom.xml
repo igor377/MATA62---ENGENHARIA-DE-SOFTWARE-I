@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>br.ufba.veridt</groupId>
 	<artifactId>veridt</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<version>${revision}</version>
 	<name>Veridt</name>
 	<description>Plataforma de captura de evidencias digitais</description>
 	<url/>
@@ -35,6 +35,8 @@
 		<pdfbox.version>3.0.6</pdfbox.version>
 		<!-- Testes que precisam do Chromium do Playwright e do ffmpeg; rode com -Dgroups=navegador -DexcludedGroups=. -->
 		<excludedGroups>navegador</excludedGroups>
+		<!-- Versão do artefato: o pipeline passa a da tag com -Drevision (ADR-0006). -->
+		<revision>1.0.0-SNAPSHOT</revision>
 	</properties>
 	<dependencies>
 		<dependency>

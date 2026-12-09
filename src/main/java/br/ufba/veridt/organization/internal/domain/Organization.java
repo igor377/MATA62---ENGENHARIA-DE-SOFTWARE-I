@@ -36,6 +36,10 @@ public class Organization {
 	@Column(name = "criado_em", nullable = false, updatable = false)
 	private Instant createdAt;
 
+	/** Preenchido só pelo dono do banco, quando a organização é levada para outra instalação (TEN-11). */
+	@Column(name = "desativada_em", insertable = false, updatable = false)
+	private Instant deactivatedAt;
+
 	protected Organization() {
 	}
 

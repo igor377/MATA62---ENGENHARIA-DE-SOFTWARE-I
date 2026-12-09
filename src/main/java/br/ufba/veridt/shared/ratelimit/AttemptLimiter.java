@@ -1,4 +1,4 @@
-package br.ufba.veridt.identity.internal.service;
+package br.ufba.veridt.shared.ratelimit;
 
 import java.time.Clock;
 import java.time.Duration;

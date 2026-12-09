@@ -2,6 +2,7 @@ package br.ufba.veridt.credits.internal.config;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Period;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -21,6 +22,8 @@ import jakarta.validation.constraints.Pattern;
  * @param pixValidity validade da cobrança Pix; o pedido Pix expira junto
  * @param checkoutValidity prazo para pagar um pedido de cartão (Checkout Pro) antes de a reconciliação o expirar
  * @param reconciliationInterval de quanto em quanto tempo os pedidos pendentes são conferidos no provedor (CRE-06)
+ * @param billingRetention idade a partir da qual os dados de faturamento de um pedido são apagados (PRIV-01)
+ * @param billingRetentionInterval de quanto em quanto tempo essa limpeza roda
  */
 @Validated
 @ConfigurationProperties("veridt.payment")
@@ -30,6 +33,8 @@ public record PaymentProperties(
 		@DefaultValue("http://localhost:3000/creditos/pagamento") @NotBlank String fakeReturnUrl,
 		@DefaultValue("30m") @NotNull Duration pixValidity, @DefaultValue("24h") @NotNull Duration checkoutValidity,
 		@DefaultValue("10m") @NotNull Duration reconciliationInterval,
+		@DefaultValue("5y") @NotNull Period billingRetention,
+		@DefaultValue("24h") @NotNull Duration billingRetentionInterval,
 		@DefaultValue @Valid MercadoPago mercadopago) {
 
 	public static final String FAKE = "fake";

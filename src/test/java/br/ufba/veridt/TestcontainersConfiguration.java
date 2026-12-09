@@ -165,7 +165,7 @@ public class TestcontainersConfiguration {
 	}
 
 	/** Inicia o container no primeiro uso; o Ryuk fica desligado nesta máquina, então a JVM o para ao sair. */
-	private static synchronized PostgreSQLContainer postgres() {
+	public static synchronized PostgreSQLContainer postgres() {
 		if (!POSTGRES.isRunning()) {
 			POSTGRES.start();
 			Runtime.getRuntime().addShutdownHook(new Thread(POSTGRES::stop, "parar-postgres-de-teste"));

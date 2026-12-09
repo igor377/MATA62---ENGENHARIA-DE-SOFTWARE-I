@@ -15,7 +15,7 @@ Advogados e usuários comuns compram pacotes de créditos (básico, médio e pre
 
 ## Status
 
-Em desenvolvimento. Concluído na Sprint 1 (detalhes em [docs/sprints/sprint-1.md](docs/sprints/sprint-1.md)):
+Os 16 requisitos e a nova demanda do cliente estão implementados ([Sprint 1](docs/sprints/sprint-1.md) e [Sprint 2](docs/sprints/sprint-2.md)):
 
 - **Identidade (REQ 01-04):** cadastro de advogados e usuários comuns com confirmação de e-mail, login, logout, recuperação de senha e auditoria.
 - **Notificação:** envio assíncrono e confiável de e-mails.
@@ -123,6 +123,8 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `SESSION_COOKIE_SECURE` | vazio | `true` em produção: o cookie `SESSION` só trafega por HTTPS. Necessário quando o TLS termina num proxy |
 | `INVITATION_URL` | `http://localhost:3000/convite` | Página do frontend que recebe o link do convite de organização |
 | `INVITATION_VALIDITY` | `7d` | Validade do convite |
+| `INVITATIONS_PER_HOUR` | `20` | Convites enviados ou reenviados por organização em uma hora |
+| `INVITATIONS_PER_EMAIL_PER_HOUR` | `3` | Convites para o mesmo e-mail em uma hora |
 | `PAYMENT_SIMULATION_ENABLED` | `false` no código, `true` no `compose.yaml` | Liga a rota que aprova ou recusa o próprio pedido sem provedor. **Nunca use `true` em produção.** A aplicação não sobe com ela ligada no modo dedicado ou com outro provedor que não o falso |
 | `TRUSTED_PROXIES` | vazio no código, `172.28.0.10` (nginx do frontend) no `compose.yaml` | IPs ou CIDRs cujo `X-Forwarded-For` é aceito para gravar o IP real na auditoria. Vazio: usa sempre o endereço da conexão |
 | `AUDIT_VERIFICATION_INTERVAL` | `PT6H` | Intervalo da verificação da cadeia de hashes da auditoria (a da instalação e a de cada organização); uma quebra vira `VERIFICACAO_AUDITORIA` com falha na própria auditoria |
@@ -148,6 +150,9 @@ Só as do PostgreSQL e as do usuário da aplicação são obrigatórias. As dema
 | `PAYMENT_FAKE_RETURN_URL` | `http://localhost:3000/creditos/pagamento` | Página do frontend para onde o checkout falso do Mercado Pago leva |
 | `PAYMENT_PIX_VALIDITY`, `PAYMENT_CHECKOUT_VALIDITY` | `30m`, `24h` | Prazo para pagar um pedido Pix e um de cartão; depois, a reconciliação o expira |
 | `PAYMENT_RECONCILIATION_INTERVAL` | `PT10M` | Intervalo da reconciliação dos pedidos pendentes com o provedor |
+| `BILLING_RETENTION` | `5y` | Idade a partir da qual os dados de faturamento de um pedido são apagados |
+| `BILLING_RETENTION_INTERVAL` | `PT24H` | Intervalo dessa limpeza |
+| `JPA_SHOW_SQL` | `false` | Mostra no log o SQL executado |
 | `MERCADOPAGO_ACCESS_TOKEN` | vazio | Credencial da conta do Mercado Pago (no sandbox, o do ambiente **Teste** da aplicação). **Nunca no repositório** |
 | `MERCADOPAGO_WEBHOOK_SECRET` | vazio | Segredo da assinatura das notificações, do painel do Mercado Pago. **Nunca no repositório** |
 | `MERCADOPAGO_NOTIFICATION_URL` | vazio | Endereço público do webhook, terminando em `/api/payments/webhook/mercadopago` (em desenvolvimento, um túnel como o ngrok) |
@@ -226,7 +231,7 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 
 **Organizações e papéis:** a conta vale para todas as organizações da instalação das quais o usuário é membro: a pessoal, criada no cadastro, e as de escritórios. O login entra na organização usada por último (na primeira vez, a pessoal). Os papéis são `ADMINISTRADOR` (tudo), `REGISTRADOR` (capturar, consultar e exportar registros; consultar créditos) e `CONSULTA` (consultar e exportar registros; consultar créditos). Só o administrador compra créditos. Uma instalação dedicada (banco próprio) é outro sistema e exige outra conta.
 
-**Convites:** o administrador convida um e-mail, e o link `INVITATION_URL?token=...` vale 7 dias, uma vez só. Quem tem conta aceita logado; quem não tem se cadastra pelo link. Token inválido, vencido, revogado ou usado responde 422 `CONVITE_INVALIDO`. A organização pessoal não recebe convites nem muda membros (422 `ORGANIZACAO_PESSOAL`). Mudar o papel de um membro ou removê-lo encerra todas as sessões dele, porque o papel fica guardado na sessão.
+**Convites:** há um limite por hora, por organização e por e-mail (429 `MUITAS_TENTATIVAS`). O administrador convida um e-mail, e o link `INVITATION_URL?token=...` vale 7 dias, uma vez só. Quem tem conta aceita logado; quem não tem se cadastra pelo link. Token inválido, vencido, revogado ou usado responde 422 `CONVITE_INVALIDO`. A organização pessoal não recebe convites nem muda membros (422 `ORGANIZACAO_PESSOAL`). Mudar o papel de um membro ou removê-lo encerra todas as sessões dele, porque o papel fica guardado na sessão.
 
 **Organização da tela:** toda escrita numa rota que exige papel (`POST`, `PUT`, `DELETE` em créditos, membros, convites e, no futuro, capturas) precisa do cabeçalho `X-Organizacao-Id` com a organização que a tela está mostrando. Se faltar ou não for a ativa (o usuário trocou de organização em outra aba), a resposta é 409 `ORGANIZACAO_ATIVA_ALTERADA` e nada é gravado; recarregue a organização ativa com `GET /api/organizations`.
 
@@ -243,6 +248,8 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 **CSRF:** todo `POST`, `PUT` e `DELETE` precisa do cabeçalho `X-XSRF-TOKEN` com o valor do cookie `XSRF-TOKEN`. Chame `GET /api/auth/csrf` antes do primeiro `POST` e de novo depois do login, porque o token muda. Bibliotecas como o Axios fazem isso automaticamente.
 
 ## Antes de expor em produção
+
+Use o pacote de [`deploy/`](deploy/README.md), que já traz HTTPS, backup, restauração e a mudança para uma instalação dedicada. Em outro arranjo, garanta:
 
 - `PAYMENT_SIMULATION_ENABLED=false` e `PAYMENT_PROVIDER` diferente de `fake` (`mercadopago`, ou `contract` no modo dedicado).
 - Redes privadas bloqueadas na captura (padrão) e, na saída do container, sem acesso à rede interna: o DNS pode mudar entre a checagem e a conexão do Chromium.
@@ -268,6 +275,8 @@ No Linux ou macOS:
 
 Para rodar uma classe só: `./mvnw test -Dtest=NomeDaClasse`.
 
+O GitHub Actions roda a suíte completa, os testes com navegador e a volta de versão (`scripts/volta-de-versao.sh`) em cada pull request para `desenv` e `main`. Uma tag `vX.Y.Z` publica a imagem assinada em `ghcr.io`.
+
 ## Problemas comuns
 
 | Sintoma | Causa e solução |
@@ -284,8 +293,11 @@ Para rodar uma classe só: `./mvnw test -Dtest=NomeDaClasse`.
 
 ```
 .
+├── .github/workflows/            # Testes e imagem assinada
 ├── .mvn/                         # Maven Wrapper
+├── deploy/                       # Instalação de produção, backup e migração
 ├── docs/sprints/                 # Documentação das sprints
+├── scripts/                      # Teste de volta de versão
 ├── src/
 │   ├── main/
 │   │   ├── java/br/ufba/veridt/  # Um pacote por módulo, mais o shared

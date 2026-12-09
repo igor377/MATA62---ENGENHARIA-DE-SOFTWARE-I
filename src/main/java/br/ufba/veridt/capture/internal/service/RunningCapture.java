@@ -65,6 +65,9 @@ public final class RunningCapture implements PartSink {
 	private final List<Viewer> viewers = new CopyOnWriteArrayList<>();
 	private volatile EngineSession session;
 	private AutoCloseable engineFrames;
+	/** Protege o último quadro e a entrega: quem chega não recebe um quadro velho depois de um novo. */
+	private final Object frames = new Object();
+	private byte[] lastFrame;
 	private boolean finished;
 
 	RunningCapture(UUID id, UUID recordId, String storagePrefix, OrganizationContext organization, UUID userId,
@@ -134,7 +137,7 @@ public final class RunningCapture implements PartSink {
 		}
 		this.session = session;
 		if (session != null) {
-			engineFrames = session.onFrame(jpeg -> viewers.forEach(viewer -> viewer.frame(jpeg)));
+			engineFrames = session.onFrame(this::deliver);
 		}
 		else {
 			finished = true;
@@ -143,8 +146,16 @@ public final class RunningCapture implements PartSink {
 		}
 	}
 
+	private void deliver(byte[] jpeg) {
+		synchronized (frames) {
+			lastFrame = jpeg;
+			viewers.forEach(viewer -> viewer.frame(jpeg));
+		}
+	}
+
 	/**
-	 * Acompanha a captura ao vivo; os quadros começam quando a página abrir.
+	 * Acompanha a captura ao vivo; os quadros começam quando a página abrir. Quem entra depois recebe de imediato o
+	 * último: o navegador só gera quadros quando a página muda, e uma página parada ficaria em branco.
 	 *
 	 * @return chame {@code close()} para parar de acompanhar
 	 */
@@ -154,7 +165,12 @@ public final class RunningCapture implements PartSink {
 			return () -> {
 			};
 		}
-		viewers.add(viewer);
+		synchronized (frames) {
+			viewers.add(viewer);
+			if (lastFrame != null) {
+				viewer.frame(lastFrame);
+			}
+		}
 		return () -> viewers.remove(viewer);
 	}
 

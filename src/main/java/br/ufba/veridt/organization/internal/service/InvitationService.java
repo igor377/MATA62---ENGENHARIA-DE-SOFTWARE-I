@@ -1,5 +1,6 @@
 package br.ufba.veridt.organization.internal.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,8 @@ import br.ufba.veridt.organization.internal.repository.MembershipRepository;
 import br.ufba.veridt.organization.internal.repository.OrganizationRepository;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditStream;
+import br.ufba.veridt.shared.error.exception.TooManyRequestsException;
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.shared.tenancy.TenantDatabase;
 
@@ -43,6 +46,8 @@ import br.ufba.veridt.shared.tenancy.TenantDatabase;
 @Service
 public class InvitationService implements InvitationRedeemer {
 
+	private static final Duration HOUR = Duration.ofHours(1);
+
 	private final InvitationRepository invitations;
 	private final OrganizationRepository organizations;
 	private final MembershipRepository memberships;
@@ -52,11 +57,12 @@ public class InvitationService implements InvitationRedeemer {
 	private final OrganizationMapper mapper;
 	private final AuditLog auditLog;
 	private final TenantDatabase tenantDatabase;
+	private final AttemptLimiter limiter;
 
 	public InvitationService(InvitationRepository invitations, OrganizationRepository organizations,
 			MembershipRepository memberships, UserDirectory users, ApplicationEventPublisher events,
 			OrganizationProperties properties, OrganizationMapper mapper, AuditLog auditLog,
-			TenantDatabase tenantDatabase) {
+			TenantDatabase tenantDatabase, AttemptLimiter limiter) {
 		this.invitations = invitations;
 		this.organizations = organizations;
 		this.memberships = memberships;
@@ -66,6 +72,7 @@ public class InvitationService implements InvitationRedeemer {
 		this.mapper = mapper;
 		this.auditLog = auditLog;
 		this.tenantDatabase = tenantDatabase;
+		this.limiter = limiter;
 	}
 
 	/** Convida o e-mail para a organização ativa. Um convite pendente para o mesmo e-mail é revogado. */
@@ -78,6 +85,7 @@ public class InvitationService implements InvitationRedeemer {
 			.ifPresent(member -> {
 				throw new AlreadyMemberException();
 			});
+		requireSendingAllowed(organizationId, actorId, normalized);
 		Instant now = Instant.now();
 		invitations.findPendingForUpdate(organizationId, normalized).ifPresent(previous -> previous.revoke(now));
 		// O índice de convite pendente é conferido no INSERT: a revogação precisa chegar antes ao banco.
@@ -96,6 +104,7 @@ public class InvitationService implements InvitationRedeemer {
 	public InvitationResponse resend(UUID organizationId, UUID actorId, String rawInvitationId) {
 		Organization organization = sharedOrganization(organizationId);
 		Invitation previous = pending(organizationId, rawInvitationId);
+		requireSendingAllowed(organizationId, actorId, previous.getEmail());
 		Instant now = Instant.now();
 		previous.revoke(now);
 		invitations.flush();
@@ -148,6 +157,27 @@ public class InvitationService implements InvitationRedeemer {
 						String.valueOf(properties.invitationValidity().toDays()))));
 		auditLog.recordSuccess(OrganizationAuditOperation.CONVITE_ENVIADO, actorId, invitation.getId());
 		return mapper.toInvitation(invitation, now);
+	}
+
+	/**
+	 * Cada convite dispara um e-mail para um endereço escolhido por quem convida: sem limite, serviria para encher a
+	 * caixa de terceiros (FIM-04).
+	 */
+	private void requireSendingAllowed(UUID organizationId, UUID actorId, String email) {
+		String organizationKey = "convite:organizacao:" + organizationId;
+		AttemptLimiter.Decision decision = limiter.acquire(organizationKey, properties.invitationsPerHour(), HOUR);
+		if (decision.allowed()) {
+			decision = limiter.acquire("convite:email:" + email, properties.invitationsPerEmailPerHour(), HOUR);
+			if (decision.allowed()) {
+				return;
+			}
+			limiter.release(organizationKey);
+		}
+		if (decision.firstRejection()) {
+			auditLog.recordFailure(AuditStream.organization(organizationId), OrganizationAuditOperation.CONVITE_ENVIADO,
+					actorId, null, "LIMITE_DE_TENTATIVAS");
+		}
+		throw new TooManyRequestsException(decision.retryAfter());
 	}
 
 	/**

@@ -31,7 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-import br.ufba.veridt.identity.internal.service.AttemptLimiter;
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.identity.internal.domain.OabRegistrationType;
 import br.ufba.veridt.notification.EmailRequested;

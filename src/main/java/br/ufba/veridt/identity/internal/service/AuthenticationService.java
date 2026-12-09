@@ -1,5 +1,6 @@
 package br.ufba.veridt.identity.internal.service;
 
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;

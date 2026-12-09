@@ -98,10 +98,21 @@ public class AuditChainVerifier {
 				() -> snapshot.execute(status -> jdbc.queryForList(
 						"SELECT hash FROM auditoria WHERE organizacao_id IS NULL AND seq = ?", String.class,
 						installationSeq)));
-		if (installationHash.size() != 1 || !installationHash.getFirst().equals(previousHash)) {
+		if ((installationHash.size() != 1 || !installationHash.getFirst().equals(previousHash))
+				&& !cameFromAnotherInstallation(stream, installationSeq, previousHash)) {
 			return Optional.of(new ChainBreak(organizationId, 1, ChainBreak.Reason.GENESE_SEM_ELO));
 		}
 		return Optional.empty();
+	}
+
+	/** Organização importada (TEN-11): o elo está na cadeia da origem, guardado na importação. */
+	private boolean cameFromAnotherInstallation(AuditStream stream, long installationSeq, String hash) {
+		Integer matches = OrganizationContext.callAs(stream.readContext(),
+				() -> snapshot.execute(status -> jdbc.queryForObject(
+						"SELECT count(*) FROM origem_organizacao WHERE organizacao_id = ? AND instalacao_seq = ? "
+								+ "AND hash_instalacao = ?",
+						Integer.class, stream.organizationId(), installationSeq, hash)));
+		return matches != null && matches > 0;
 	}
 
 	private ChainBreak findFirstBreak(AuditStream stream) {

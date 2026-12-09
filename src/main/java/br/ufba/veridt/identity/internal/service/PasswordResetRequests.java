@@ -1,5 +1,6 @@
 package br.ufba.veridt.identity.internal.service;
 
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import java.time.Duration;
 
 import br.ufba.veridt.identity.internal.config.RateLimitProperties;
