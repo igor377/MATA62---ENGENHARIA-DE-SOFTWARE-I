@@ -40,6 +40,7 @@ import br.ufba.veridt.credits.internal.dto.CreditPackageResponse;
 import br.ufba.veridt.credits.internal.dto.PaymentResponse;
 import br.ufba.veridt.credits.internal.exception.PackageUnavailableException;
 import br.ufba.veridt.credits.internal.exception.PurchaseNotFoundException;
+import br.ufba.veridt.credits.internal.service.BillingRetentionTask;
 import br.ufba.veridt.credits.internal.service.PackageService;
 import br.ufba.veridt.credits.internal.service.PaymentConfirmationService;
 import br.ufba.veridt.credits.internal.service.PurchaseResult;
@@ -57,6 +58,7 @@ import br.ufba.veridt.shared.audit.AuditRepository;
 class CreditsModuleTests {
 
 	private final CreditLedger ledger;
+	private final BillingRetentionTask retencao;
 	private final PackageService packages;
 	private final PurchaseService purchases;
 	private final PaymentConfirmationService confirmation;
@@ -69,10 +71,11 @@ class CreditsModuleTests {
 	private UUID bruno;
 	private OffsetDateTime inicio;
 
-	CreditsModuleTests(CreditLedger ledger, PackageService packages, PurchaseService purchases,
+	CreditsModuleTests(BillingRetentionTask retencao, CreditLedger ledger, PackageService packages, PurchaseService purchases,
 			PaymentConfirmationService confirmation, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc,
 			EmailRecorder emails,
 			ObjectProvider<PaymentSimulationController> simulation) {
+		this.retencao = retencao;
 		this.ledger = ledger;
 		this.packages = packages;
 		this.purchases = purchases;
@@ -294,6 +297,33 @@ class CreditsModuleTests {
 		assertThat(pedido.checkoutUrl()).endsWith("/creditos/pagamento/" + pedido.id());
 	}
 
+	// PRIV-01: retenção do faturamento
+
+	@Test
+	void faturamentoDePedidoComMaisDeCincoAnosEApagadoEORestoFica() {
+		// A tarefa percorre as organizações cadastradas: aqui a organização precisa existir de verdade.
+		criarOrganizacao(organizacao);
+		PaymentResponse antigo = novoPedido("MEDIO");
+		PaymentResponse recente = novoPedido("BASICO");
+		jdbc.update("UPDATE pedido_credito SET criado_em = now() - interval '5 years 1 day' WHERE id = ?", antigo.id());
+
+		retencao.run();
+		retencao.run();
+
+		String consulta = "SELECT fat_nome, fat_email, fat_cpf, fat_complemento, creditos, "
+				+ "faturamento_anonimizado_em IS NOT NULL AS apagado FROM pedido_credito WHERE id = ?";
+		assertThat(jdbc.queryForMap(consulta, antigo.id())).containsEntry("fat_nome", "REMOVIDO")
+			.containsEntry("fat_email", "removido@removido.invalid")
+			.containsEntry("fat_cpf", "00000000000")
+			.containsEntry("fat_complemento", null)
+			.containsEntry("creditos", 50)
+			.containsEntry("apagado", true);
+		assertThat(jdbc.queryForMap(consulta, recente.id())).containsEntry("fat_cpf", CreditsTestData.CPF)
+			.containsEntry("apagado", false);
+		assertThat(jdbc.queryForList("SELECT detalhe FROM auditoria WHERE organizacao_id = ? "
+				+ "AND operacao = 'ANONIMIZACAO_FATURAMENTO'", String.class, organizacao)).containsExactly("PEDIDOS:1");
+	}
+
 	@Test
 	void mesmaChaveDevolveOMesmoPedido() {
 		String chave = chave();
@@ -460,6 +490,19 @@ class CreditsModuleTests {
 
 	private static String chave() {
 		return CreditsTestData.chave();
+	}
+
+	private void criarOrganizacao(UUID id) {
+		UUID usuario = UUID.randomUUID();
+		TestcontainersConfiguration.transacaoDoDono(jdbc).executeWithoutResult(status -> {
+			jdbc.update("INSERT INTO usuario (id, nome_completo, email, senha_hash, cpf, tipo, criado_em) "
+					+ "VALUES (?, 'Ana Souza', ?, 'hash', ?, 'COMUM', now())", usuario, usuario + "@exemplo.com",
+					String.format("%011d", Math.floorMod(usuario.getLeastSignificantBits(), 100_000_000_000L)));
+			jdbc.update("INSERT INTO organizacao (id, tipo, nome, criado_em) VALUES (?, 'ESCRITORIO', 'Retenção', now())",
+					id);
+			jdbc.update("INSERT INTO membro_organizacao (id, organizacao_id, usuario_id, papel, entrou_em) "
+					+ "VALUES (?, ?, ?, 'ADMINISTRADOR', now())", UUID.randomUUID(), id, usuario);
+		});
 	}
 
 	private int movimentacoes(UUID organizacao) {

@@ -19,6 +19,8 @@ public enum CreditsAuditOperation implements AuditOperation {
 	/** Notificação do provedor recusada (assinatura inválida) ou sem pedido conhecido (CRE-05). */
 	NOTIFICACAO_PAGAMENTO,
 	/** Créditos concedidos pelo administrador na instalação com contrato (IMP-02). */
-	CREDITOS_CONCEDIDOS_CONTRATO
+	CREDITOS_CONCEDIDOS_CONTRATO,
+	/** Dados de faturamento de pedidos antigos apagados pela retenção (PRIV-01); o detalhe é a quantidade. */
+	ANONIMIZACAO_FATURAMENTO
 
 }

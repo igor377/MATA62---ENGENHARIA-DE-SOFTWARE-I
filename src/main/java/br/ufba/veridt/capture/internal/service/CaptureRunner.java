@@ -66,7 +66,9 @@ public class CaptureRunner {
 				session = engine.open(URI.create(capture.url()), urlGuard::isAllowed);
 			}
 			catch (RuntimeException ex) {
-				log.warn("Captura {}: a página não abriu ({})", capture.id(), ex.getClass().getSimpleName());
+				// A causa só pelo tipo: a mensagem do navegador traz o endereço, que pode carregar token.
+				log.warn("Captura {}: a página não abriu ({}, causa {})", capture.id(), ex.getClass().getSimpleName(),
+						ex.getCause() == null ? "-" : ex.getCause().getClass().getSimpleName());
 				steps.abort(capture.id(), CaptureState.FALHOU, "PAGINA_NAO_ABRIU");
 				return;
 			}

@@ -68,7 +68,7 @@ class PlaywrightCaptureEngineTests {
 		servidor.createContext("/outra", troca -> responder(troca, 200, "<h1>Outra página</h1>"));
 		servidor.createContext("/", troca -> responder(troca, 200, """
 				<!doctype html><html><body style="height:3000px">
-				<h1 id="relogio">--</h1><img src="/proibido/imagem.png">
+				<h1 id="relogio">--</h1><img src="/proibido/imagem.png"><img src="/redireciona">
 				<script>setInterval(()=>document.getElementById('relogio').textContent=Date.now(),100)</script>
 				</body></html>"""));
 		servidor.start();

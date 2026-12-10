@@ -7,7 +7,9 @@ RUN mvn dependency:go-offline -B
 
 # Copia o código fonte e gera o .jar; separa os jars do Playwright para instalar o Chromium na etapa seguinte
 COPY src ./src
-RUN mvn clean package -DskipTests \
+# Versão do artefato (a da tag, no pipeline); sem ela vale a do pom.
+ARG VERSAO=
+RUN mvn clean package -DskipTests ${VERSAO:+-Drevision=$VERSAO} \
     && mvn dependency:copy-dependencies -B -DincludeGroupIds=com.microsoft.playwright,com.google.code.gson \
        -DoutputDirectory=/playwright-cli
 

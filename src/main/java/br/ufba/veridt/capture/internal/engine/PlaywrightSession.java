@@ -24,6 +24,8 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
@@ -212,6 +214,7 @@ final class PlaywrightSession implements EngineSession {
 			page.onPopup(popup -> commands.add(() -> followPopup(popup)));
 			cdp = context.newCDPSession(page);
 			cdp.on("Page.screencastFrame", this::onScreencastFrame);
+			guardRedirects();
 			page.navigate(url.toString(), new Page.NavigateOptions().setTimeout(properties.pageLoadTimeout().toMillis()));
 			currentUrl = page.url();
 			opened.complete(null);
@@ -265,6 +268,60 @@ final class PlaywrightSession implements EngineSession {
 				socket.close();
 			}
 		});
+	}
+
+	/**
+	 * A interceptação do Playwright só vê o primeiro endereço de uma requisição: o navegador segue os redirecionamentos
+	 * sem passar por ela. Por isso cada resposta também é pausada pelo CDP, e o destino é conferido antes de seguir.
+	 */
+	private void guardRedirects() {
+		cdp.on("Fetch.requestPaused", this::onResponsePaused);
+		JsonObject pattern = new JsonObject();
+		pattern.addProperty("urlPattern", "*");
+		pattern.addProperty("requestStage", "Response");
+		JsonArray patterns = new JsonArray();
+		patterns.add(pattern);
+		JsonObject options = new JsonObject();
+		options.add("patterns", patterns);
+		cdp.send("Fetch.enable", options);
+	}
+
+	private void onResponsePaused(JsonObject event) {
+		JsonObject answer = new JsonObject();
+		answer.add("requestId", event.get("requestId"));
+		try {
+			if (redirectsToRefusedAddress(event)) {
+				answer.addProperty("errorReason", "BlockedByClient");
+				cdp.send("Fetch.failRequest", answer);
+			}
+			else {
+				cdp.send("Fetch.continueRequest", answer);
+			}
+		}
+		catch (RuntimeException ex) {
+			// A página desistiu da requisição enquanto ela estava pausada.
+			log.debug("Resposta pausada não foi liberada ({})", ex.getClass().getSimpleName());
+		}
+	}
+
+	private boolean redirectsToRefusedAddress(JsonObject event) {
+		if (!event.has("responseStatusCode") || event.get("responseStatusCode").getAsInt() / 100 != 3) {
+			return false;
+		}
+		String requested = event.getAsJsonObject("request").get("url").getAsString();
+		for (JsonElement element : event.getAsJsonArray("responseHeaders")) {
+			JsonObject header = element.getAsJsonObject();
+			if ("location".equalsIgnoreCase(header.get("name").getAsString())) {
+				try {
+					return !allowRequest.test(URI.create(requested).resolve(header.get("value").getAsString()).toString());
+				}
+				catch (IllegalArgumentException ex) {
+					// Destino que não dá para conferir não é seguido.
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private void onScreencastFrame(JsonObject event) {

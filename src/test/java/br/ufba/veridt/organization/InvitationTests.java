@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -169,6 +170,21 @@ class InvitationTests {
 		mvc.perform(get(CONVITES).cookie(sessaoDoAdmin))
 			.andExpect(jsonPath("$.length()").value(1))
 			.andExpect(jsonPath("$[0].role").value("REGISTRADOR"));
+	}
+
+	@Test
+	void muitosConvitesParaOMesmoEmailSaoRecusados() throws Exception {
+		String email = UUID.randomUUID() + "@exemplo.com";
+		for (int i = 0; i < 3; i++) {
+			convidar(email, "CONSULTA").andExpect(status().isCreated());
+		}
+
+		convidar(email, "CONSULTA").andExpect(status().isTooManyRequests())
+			.andExpect(header().exists("Retry-After"))
+			.andExpect(jsonPath("$.code").value("MUITAS_TENTATIVAS"));
+		mvc.perform(dados.escrita(post(CONVITES + "/" + idDoUnicoPendente() + "/resend"), sessaoDoAdmin, escritorio, null))
+			.andExpect(status().isTooManyRequests());
+		assertThat(convites.recebidos().stream().filter(c -> c.recipient().equals(email))).hasSize(3);
 	}
 
 	@Test

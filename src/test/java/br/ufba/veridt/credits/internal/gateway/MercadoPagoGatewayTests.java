@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Period;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -160,7 +161,7 @@ class MercadoPagoGatewayTests {
 
 	private static PaymentProperties propriedades(URI url, String token) {
 		return new PaymentProperties(PaymentProperties.MERCADO_PAGO, false, "http://localhost:3000/creditos/pagamento",
-				Duration.ofMinutes(30), Duration.ofHours(24), Duration.ofMinutes(10),
+				Duration.ofMinutes(30), Duration.ofHours(24), Duration.ofMinutes(10), Period.ofYears(5), Duration.ofHours(24),
 				new PaymentProperties.MercadoPago(url, token, FakeMercadoPago.SEGREDO, WEBHOOK,
 						"http://localhost:3000/creditos/pagamento", Duration.ofSeconds(2), Duration.ofMinutes(5)));
 	}

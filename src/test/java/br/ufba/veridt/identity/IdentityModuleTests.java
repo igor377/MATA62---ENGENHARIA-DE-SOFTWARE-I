@@ -54,6 +54,7 @@ import br.ufba.veridt.identity.internal.service.UnconfirmedAccountCleanup;
 import br.ufba.veridt.notification.EmailRequested;
 import br.ufba.veridt.notification.EmailType;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import br.ufba.veridt.shared.audit.AuditRepository;
 import br.ufba.veridt.shared.validation.Uf;
 import jakarta.validation.ConstraintViolationException;
@@ -62,7 +63,7 @@ import jakarta.validation.ConstraintViolationException;
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 // O teste de módulo só carrega o pacote identity; a auditoria compartilhada vem de shared.
 @Import({ TestcontainersConfiguration.class, IdentityModuleTests.TestBeans.class, AuditLog.class,
-		AuditRepository.class })
+		AuditRepository.class, AttemptLimiter.class })
 class IdentityModuleTests {
 
 	private static final Duration ESPERA = Duration.ofSeconds(10);

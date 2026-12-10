@@ -42,11 +42,12 @@ import br.ufba.veridt.organization.internal.service.MembershipService;
 import br.ufba.veridt.shared.audit.AuditChainVerifier;
 import br.ufba.veridt.shared.audit.AuditExporter;
 import br.ufba.veridt.shared.audit.AuditLog;
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import br.ufba.veridt.shared.audit.AuditRepository;
 
 @ApplicationModuleTest
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
-@Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class, TenantDatabase.class })
+@Import({ TestcontainersConfiguration.class, AuditLog.class, AuditRepository.class, AttemptLimiter.class, TenantDatabase.class })
 class OrganizationModuleTests {
 
 	/** Usados pela gestão de membros e convites, testada com o {@code identity} de verdade nos testes de rota. */

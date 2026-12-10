@@ -71,7 +71,10 @@ public class MembershipService implements MembershipProvider {
 	public OrganizationContext select(UUID userId, String organizationId) {
 		UUID id = parse(organizationId);
 		tenantDatabase.useUser(userId);
-		Membership membership = memberships.findByOrganizationIdAndUserId(id, userId)
+		Membership membership = memberships.findViewsByUserId(userId).stream()
+			.filter(view -> view.organization().getId().equals(id))
+			.map(MembershipView::membership)
+			.findFirst()
 			.orElseThrow(OrganizationNotFoundException::new);
 		// O RLS só deixa alterar membros da organização definida: a de destino, cuja participação já foi conferida.
 		tenantDatabase.useOrganization(id);
