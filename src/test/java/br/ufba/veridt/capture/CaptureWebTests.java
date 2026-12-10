@@ -63,6 +63,8 @@ import br.ufba.veridt.capture.internal.service.CaptureRegistry;
 import br.ufba.veridt.credits.CreditLedger;
 import br.ufba.veridt.credits.CreditOrigin;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
+import br.ufba.veridt.storage.FileStorage;
+import br.ufba.veridt.storage.InMemoryFileStorage;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Role;
 import jakarta.servlet.http.Cookie;
@@ -443,6 +445,13 @@ class CaptureWebTests {
 
 	@TestConfiguration(proxyBeanMethods = false)
 	static class TestBeans {
+
+		/** Sem SeaweedFS: o teste não pode depender de um serviço ligado na máquina. */
+		@Bean
+		@Primary
+		FileStorage memoryFileStorage() {
+			return new InMemoryFileStorage();
+		}
 
 		/** Sem DNS de verdade: nomes resolvem para um endereço público; IPs literais continuam sendo conferidos. */
 		@Bean
