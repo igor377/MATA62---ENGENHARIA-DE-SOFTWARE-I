@@ -19,6 +19,7 @@ import org.springframework.validation.annotation.Validated;
  * @param resetInterval intervalo mínimo entre dois links de redefinição para o mesmo e-mail
  * @param resetPerAccountPerHour links de redefinição por e-mail em uma hora
  * @param resetPerAddressPerHour pedidos de redefinição por endereço em uma hora
+ * @param passwordChangePerAccount senhas atuais erradas na troca de senha, por conta, na janela do login
  */
 @Validated
 @ConfigurationProperties("veridt.rate-limit")
@@ -26,5 +27,6 @@ public record RateLimitProperties(@DefaultValue("15m") @NotNull Duration loginWi
 		@DefaultValue("5") @Min(1) int loginPerAccountAndAddress, @DefaultValue("30") @Min(1) int loginPerAddress,
 		@DefaultValue("50") @Min(1) int loginPerAccount, @DefaultValue("60s") @NotNull Duration resetInterval,
 		@DefaultValue("5") @Min(1) int resetPerAccountPerHour,
-		@DefaultValue("20") @Min(1) int resetPerAddressPerHour) {
+		@DefaultValue("20") @Min(1) int resetPerAddressPerHour,
+		@DefaultValue("5") @Min(1) int passwordChangePerAccount) {
 }
