@@ -3,7 +3,9 @@ package br.ufba.veridt.identity;
 import static br.ufba.veridt.identity.TestData.oab;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -28,12 +31,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import br.ufba.veridt.shared.ratelimit.AttemptLimiter;
 import br.ufba.veridt.TestcontainersConfiguration;
 import br.ufba.veridt.identity.internal.domain.OabRegistrationType;
 import br.ufba.veridt.notification.EmailRequested;
 import br.ufba.veridt.notification.EmailType;
 import br.ufba.veridt.notification.internal.sender.EmailSender;
+import br.ufba.veridt.shared.session.ResponsiblePerson;
 import br.ufba.veridt.shared.validation.Uf;
+import jakarta.servlet.http.Cookie;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Rotas de cadastro e recuperação de senha pela cadeia real de filtros. */
@@ -59,12 +65,15 @@ class IdentityWebTests {
 	private final JsonMapper json;
 	private final JdbcTemplate jdbc;
 	private final EmailRecorder emails;
+	private final AttemptLimiter limiter;
 
-	IdentityWebTests(MockMvc mvc, JsonMapper json, JdbcTemplate jdbc, EmailRecorder emails) {
+	IdentityWebTests(MockMvc mvc, JsonMapper json, @Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc, EmailRecorder emails,
+			AttemptLimiter limiter) {
 		this.mvc = mvc;
 		this.json = json;
 		this.jdbc = jdbc;
 		this.emails = emails;
+		this.limiter = limiter;
 	}
 
 	@BeforeEach
@@ -74,6 +83,46 @@ class IdentityWebTests {
 		jdbc.update("DELETE FROM spring_session");
 		jdbc.update("DELETE FROM token_recuperacao_senha");
 		jdbc.update("DELETE FROM usuario");
+		limiter.clear();
+	}
+
+	// FIM-04: limite de tentativas
+
+	@Test
+	void senhasErradasBloqueiamOLoginAteComASenhaCerta() throws Exception {
+		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_ANA)).andExpect(status().isCreated());
+		TestData.confirmarEmail(jdbc, "ana@exemplo.com");
+		for (int i = 0; i < 5; i++) {
+			login("ana@exemplo.com", "senha-errada-123").andExpect(status().isUnauthorized());
+		}
+
+		login("ana@exemplo.com", TestData.SENHA).andExpect(status().isTooManyRequests())
+			.andExpect(header().exists("Retry-After"))
+			.andExpect(jsonPath("$.code").value("MUITAS_TENTATIVAS"));
+		// Outra conta no mesmo endereço continua podendo tentar.
+		login("ninguem@exemplo.com", "senha-errada-123").andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void emailInexistenteEBloqueadoDoMesmoJeito() throws Exception {
+		for (int i = 0; i < 5; i++) {
+			login("ninguem@exemplo.com", "senha-errada-123").andExpect(status().isUnauthorized());
+		}
+
+		login("ninguem@exemplo.com", "senha-errada-123").andExpect(status().isTooManyRequests());
+	}
+
+	@Test
+	void pedidosRepetidosDeRedefinicaoEnviamUmSoEmail() throws Exception {
+		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_ANA)).andExpect(status().isCreated());
+
+		for (int i = 0; i < 6; i++) {
+			postar(RECUPERACAO, Map.of("email", "ana@exemplo.com")).andExpect(status().isAccepted());
+		}
+
+		await().atMost(ESPERA).until(() -> emailsDo(EmailType.RECUPERACAO_SENHA).size() == 1);
+		await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+			.until(() -> emailsDo(EmailType.RECUPERACAO_SENHA).size() == 1);
 	}
 
 	@Test
@@ -110,6 +159,35 @@ class IdentityWebTests {
 			.andExpect(status().isNoContent());
 
 		login("ana@exemplo.com", TestData.SENHA).andExpect(status().isNoContent());
+	}
+
+	/** P5: o login guarda na sessão a cópia do responsável; sessão aberta antes disso recebe a cópia no acesso seguinte. */
+	@Test
+	void loginGuardaACopiaDoResponsavelESessaoSemElaERefeita() throws Exception {
+		postar(CADASTRO, TestData.comum("ana@exemplo.com", CPF_ANA)).andExpect(status().isCreated());
+		TestData.confirmarEmail(jdbc, "ana@exemplo.com");
+
+		String cabecalho = login("ana@exemplo.com", TestData.SENHA).andExpect(status().isNoContent())
+			.andReturn()
+			.getResponse()
+			.getHeaders("Set-Cookie")
+			.stream()
+			.filter(valor -> valor.startsWith("SESSION="))
+			.findFirst()
+			.orElseThrow();
+		Cookie sessao = new Cookie("SESSION", cabecalho.substring("SESSION=".length(), cabecalho.indexOf(';')));
+		assertThat(copiasDoResponsavel()).isEqualTo(1);
+
+		jdbc.update("DELETE FROM spring_session_attributes WHERE attribute_name = ?",
+				ResponsiblePerson.SESSION_ATTRIBUTE);
+		mvc.perform(get("/api/organizations").cookie(sessao)).andExpect(status().isOk());
+
+		assertThat(copiasDoResponsavel()).isEqualTo(1);
+	}
+
+	private int copiasDoResponsavel() {
+		return jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes WHERE attribute_name = ?",
+				Integer.class, ResponsiblePerson.SESSION_ATTRIBUTE);
 	}
 
 	@Test

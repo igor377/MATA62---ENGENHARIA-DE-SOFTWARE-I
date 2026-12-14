@@ -1,0 +1,6 @@
+# Com um domínio público, o Caddy obtém o certificado sozinho. Em rede fechada, defina TLS_CONFIG no .env, por exemplo
+# "tls /certificados/servidor.pem /certificados/servidor.key" (certificado da instituição) ou "tls internal".
+{$VERIDT_DOMAIN} {
+	{$TLS_CONFIG}
+	reverse_proxy frontend:80
+}

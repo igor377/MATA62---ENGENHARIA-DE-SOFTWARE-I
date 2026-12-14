@@ -5,6 +5,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,44 +34,54 @@ public class JdbcCreditLedger implements CreditLedger {
 
 	@Override
 	@Transactional(readOnly = true)
-	public int balance(UUID userId) {
-		return repository.balance(Objects.requireNonNull(userId));
+	public int balance(UUID organizationId) {
+		return repository.balance(Objects.requireNonNull(organizationId));
 	}
 
 	@Override
 	@Transactional
-	public CreditMovement credit(UUID userId, int amount, CreditOrigin origin, UUID referenceId, String idempotencyKey) {
-		return apply(CreditMovementType.CREDITO, userId, amount, origin, referenceId, idempotencyKey);
+	public CreditMovement credit(UUID organizationId, UUID userId, int amount, CreditOrigin origin, UUID referenceId,
+			String idempotencyKey) {
+		return apply(CreditMovementType.CREDITO, organizationId, userId, amount, origin, referenceId, idempotencyKey);
 	}
 
 	@Override
 	@Transactional
-	public CreditMovement debit(UUID userId, int amount, CreditOrigin origin, UUID referenceId, String idempotencyKey) {
-		return apply(CreditMovementType.DEBITO, userId, amount, origin, referenceId, idempotencyKey);
+	public CreditMovement debit(UUID organizationId, UUID userId, int amount, CreditOrigin origin, UUID referenceId,
+			String idempotencyKey) {
+		return apply(CreditMovementType.DEBITO, organizationId, userId, amount, origin, referenceId, idempotencyKey);
 	}
 
-	private CreditMovement apply(CreditMovementType type, UUID userId, int amount, CreditOrigin origin,
-			UUID referenceId, String idempotencyKey) {
+	private CreditMovement apply(CreditMovementType type, UUID organizationId, UUID userId, int amount,
+			CreditOrigin origin, UUID referenceId, String idempotencyKey) {
+		Objects.requireNonNull(organizationId, "organizationId");
 		validate(userId, amount, origin, idempotencyKey);
 		repository.lockIdempotencyKey(idempotencyKey);
 		var existing = repository.findByIdempotencyKey(idempotencyKey);
 		if (existing.isPresent()) {
-			return sameOperationOrConflict(existing.get(), type, userId, amount, origin);
+			return sameOperationOrConflict(existing.get(), type, organizationId, userId, amount, origin);
 		}
 
 		// Na precisão do Postgres: a movimentação devolvida é igual à que uma consulta posterior lê.
 		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-		int balanceAfter = type == CreditMovementType.CREDITO ? repository.addToBalance(userId, amount, now)
-				: repository.subtractFromBalance(userId, amount, now).orElseThrow(InsufficientCreditsException::new);
-		CreditMovement movement = new CreditMovement(UUID.randomUUID(), userId, type, amount, balanceAfter, origin,
+		int balanceAfter = type == CreditMovementType.CREDITO ? repository.addToBalance(organizationId, amount, now)
+				: repository.subtractFromBalance(organizationId, amount, now).orElseThrow(InsufficientCreditsException::new);
+		CreditMovement movement = new CreditMovement(UUID.randomUUID(), organizationId, userId, type, amount, balanceAfter, origin,
 				referenceId, idempotencyKey, now);
-		repository.insertMovement(movement);
+		try {
+			repository.insertMovement(movement);
+		}
+		catch (DuplicateKeyException ex) {
+			// A chave existe, mas a consulta acima não a viu: é de outra organização, que o RLS esconde.
+			throw new IdempotencyKeyConflictException();
+		}
 		return movement;
 	}
 
 	private static CreditMovement sameOperationOrConflict(CreditMovement existing, CreditMovementType type,
-			UUID userId, int amount, CreditOrigin origin) {
-		boolean same = existing.type() == type && existing.userId().equals(userId) && existing.amount() == amount
+			UUID organizationId, UUID userId, int amount, CreditOrigin origin) {
+		boolean same = existing.type() == type && organizationId.equals(existing.organizationId())
+				&& existing.userId().equals(userId) && existing.amount() == amount
 				&& existing.origin() == origin;
 		if (!same) {
 			throw new IdempotencyKeyConflictException();

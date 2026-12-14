@@ -2,7 +2,6 @@ package br.ufba.veridt.credits.internal.web;
 
 import java.util.List;
 
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -11,6 +10,7 @@ import br.ufba.veridt.credits.CreditLedger;
 import br.ufba.veridt.credits.internal.dto.BalanceResponse;
 import br.ufba.veridt.credits.internal.dto.CreditPackageResponse;
 import br.ufba.veridt.credits.internal.service.PackageService;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Permission;
 import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
@@ -34,8 +34,8 @@ public class CreditsController {
 
 	@RequiresPermission(Permission.CONSULTAR_CREDITOS)
 	@GetMapping("/balance")
-	public BalanceResponse balance(Authentication authentication) {
-		return new BalanceResponse(ledger.balance(CurrentUser.id(authentication)));
+	public BalanceResponse balance() {
+		return new BalanceResponse(ledger.balance(OrganizationContext.require().organizationId()));
 	}
 
 }

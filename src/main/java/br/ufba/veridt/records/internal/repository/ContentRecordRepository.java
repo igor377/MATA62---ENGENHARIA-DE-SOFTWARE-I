@@ -15,7 +15,7 @@ import jakarta.persistence.LockModeType;
 public interface ContentRecordRepository extends JpaRepository<ContentRecord, UUID>,
 		JpaSpecificationExecutor<ContentRecord> {
 
-	Optional<ContentRecord> findByIdAndUserId(UUID id, UUID userId);
+	Optional<ContentRecord> findByIdAndOrganizationId(UUID id, UUID organizationId);
 
 	/** Trava o registro: anexos e conclusões do mesmo registro são aplicados um de cada vez. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

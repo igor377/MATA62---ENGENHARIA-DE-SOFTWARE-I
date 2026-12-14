@@ -1,10 +1,12 @@
 package br.ufba.veridt.records.internal.mapper;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 
+import br.ufba.veridt.anchoring.AnchorProof;
 import br.ufba.veridt.records.RecordFileKind;
 import br.ufba.veridt.records.internal.domain.ContentRecord;
 import br.ufba.veridt.records.internal.domain.ContentRecordFile;
@@ -27,12 +29,15 @@ public class RecordsMapper {
 				page.getSize(), page.getTotalElements(), page.getTotalPages());
 	}
 
-	public RecordDetailsResponse toDetails(ContentRecord record, List<ContentRecordFile> files) {
+	public RecordDetailsResponse toDetails(ContentRecord record, List<ContentRecordFile> files,
+			Optional<AnchorProof> anchoring) {
 		List<RecordFileKind> dataTypes = files.stream().map(ContentRecordFile::getKind).distinct().sorted().toList();
 		int images = (int) files.stream().filter(file -> file.getKind() == RecordFileKind.IMAGEM).count();
 		return new RecordDetailsResponse(record.getId(), record.getNumber(), record.getTitle(), record.getUrl(),
 				record.getStatus(), record.getStartedAt(), record.getFinishedAt(), record.getResponsibleName(),
-				dataTypes, images, files.size() - images, files.stream().map(this::toFile).toList());
+				dataTypes, images, files.size() - images, files.stream().map(this::toFile).toList(),
+				anchoring.map(proof -> proof.state().name()).orElse(null),
+				anchoring.map(AnchorProof::anchoredAt).orElse(null));
 	}
 
 	public ExportManifest toManifest(ContentRecord record, List<ContentRecordFile> files) {

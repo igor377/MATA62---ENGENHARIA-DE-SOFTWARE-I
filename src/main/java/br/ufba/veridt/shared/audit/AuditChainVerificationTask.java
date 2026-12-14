@@ -1,14 +1,19 @@
 package br.ufba.veridt.shared.audit;
 
+import java.util.Optional;
+import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Verifica a cadeia periodicamente ({@code veridt.audit.verification-interval}). Não há rota: ainda não existe perfil
- * de administrador. Uma quebra é gravada na própria auditoria como falha de {@code VERIFICACAO_AUDITORIA}, com
- * {@code ELO_QUEBRADO:<seq>:<motivo>} no detalhe; uma verificação íntegra não grava nada, para não encher a tabela.
+ * Verifica periodicamente ({@code veridt.audit.verification-interval}) o fluxo da instalação e o de cada organização,
+ * e se a gênese de cada organização aponta para um elo existente do fluxo da instalação (AUD-02). Uma quebra é gravada
+ * no fluxo da instalação como falha de {@code VERIFICACAO_AUDITORIA}, com
+ * {@code ELO_QUEBRADO:<INSTALACAO ou organização>:<seq>:<motivo>} no detalhe; uma verificação íntegra não grava nada,
+ * para não encher a tabela. O administrador verifica a própria organização pela rota da AUD-02.
  */
 @Component
 public class AuditChainVerificationTask {
@@ -30,10 +35,20 @@ public class AuditChainVerificationTask {
 	@Scheduled(fixedDelayString = "${veridt.audit.verification-interval}",
 			initialDelayString = "${veridt.audit.verification-interval}")
 	public void verify() {
-		verifier.verify().ifPresent(chainBreak -> {
-			log.warn("Cadeia da auditoria quebrada na posição {} ({})", chainBreak.seq(), chainBreak.reason());
-			auditLog.recordFailure(Operation.VERIFICACAO_AUDITORIA, null,
-					"ELO_QUEBRADO:" + chainBreak.seq() + ":" + chainBreak.reason());
+		report(verifier.verify());
+		for (UUID organizationId : verifier.organizationStreams()) {
+			report(verifier.verify(AuditStream.organization(organizationId)));
+			report(verifier.verifyGenesisLink(organizationId));
+		}
+	}
+
+	private void report(Optional<AuditChainVerifier.ChainBreak> result) {
+		result.ifPresent(chainBreak -> {
+			String stream = chainBreak.organizationId() == null ? "INSTALACAO" : chainBreak.organizationId().toString();
+			log.warn("Cadeia da auditoria quebrada no fluxo {}, posição {} ({})", stream, chainBreak.seq(),
+					chainBreak.reason());
+			auditLog.recordFailure(AuditStream.installation(), Operation.VERIFICACAO_AUDITORIA, null, null,
+					"ELO_QUEBRADO:" + stream + ":" + chainBreak.seq() + ":" + chainBreak.reason());
 		});
 	}
 

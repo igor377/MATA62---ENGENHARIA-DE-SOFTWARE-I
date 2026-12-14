@@ -5,6 +5,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import org.hibernate.annotations.Generated;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import br.ufba.veridt.records.RecordClosedException;
 import br.ufba.veridt.records.RecordStatus;
@@ -30,6 +32,14 @@ public class ContentRecord {
 	@Column(name = "numero", insertable = false, updatable = false)
 	private Long number;
 
+	/**
+	 * Dona do registro (TEN-04). Nula só nos registros anteriores à V12 de usuários sem organização pessoal; anulável
+	 * no banco por compatibilidade com a versão anterior (ADR-0006).
+	 */
+	@Column(name = "organizacao_id", updatable = false)
+	private UUID organizationId;
+
+	/** Membro que fez o registro. */
 	@Column(name = "usuario_id", nullable = false, updatable = false)
 	private UUID userId;
 
@@ -41,6 +51,11 @@ public class ContentRecord {
 
 	@Column(name = "responsavel_nome", nullable = false, length = 150, updatable = false)
 	private String responsibleName;
+
+	/** CPF do responsável no momento da captura (P5, V18); nulo nos registros anteriores. Não sai na API. */
+	@Column(name = "responsavel_cpf", length = 11, updatable = false)
+	@JdbcTypeCode(SqlTypes.CHAR)
+	private String responsibleCpf;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
@@ -55,12 +70,15 @@ public class ContentRecord {
 	protected ContentRecord() {
 	}
 
-	public ContentRecord(UUID userId, String title, String url, String responsibleName, Instant startedAt) {
+	public ContentRecord(UUID organizationId, UUID userId, String title, String url, String responsibleName,
+			String responsibleCpf, Instant startedAt) {
 		this.id = UUID.randomUUID();
+		this.organizationId = organizationId;
 		this.userId = userId;
 		this.title = title.strip();
 		this.url = url.strip();
 		this.responsibleName = responsibleName.strip();
+		this.responsibleCpf = responsibleCpf;
 		this.status = RecordStatus.EM_ANDAMENTO;
 		this.startedAt = startedAt.truncatedTo(ChronoUnit.MICROS);
 	}
@@ -94,6 +112,10 @@ public class ContentRecord {
 		return number;
 	}
 
+	public UUID getOrganizationId() {
+		return organizationId;
+	}
+
 	public UUID getUserId() {
 		return userId;
 	}
@@ -108,6 +130,11 @@ public class ContentRecord {
 
 	public String getResponsibleName() {
 		return responsibleName;
+	}
+
+	/** CPF do responsável (P5): só para o relatório em PDF, nunca em JSON nem em log. */
+	public String getResponsibleCpf() {
+		return responsibleCpf;
 	}
 
 	public RecordStatus getStatus() {

@@ -11,13 +11,17 @@ import jakarta.validation.Valid;
  */
 public interface RecordWriter {
 
-	RecordRef start(UUID ownerId, @Valid NewRecord record);
+	/**
+	 * Inicia um registro da organização, feito pelo membro {@code userId}.
+	 */
+	RecordRef start(UUID organizationId, UUID userId, @Valid NewRecord record);
 
 	/**
 	 * Anexa um arquivo já gravado no storage. A posição é a próxima livre no registro.
 	 *
 	 * @throws RecordNotFoundException se o registro não existir
 	 * @throws RecordClosedException se o registro não estiver em andamento
+	 * @throws RecordFileOutsideOrganizationException se a chave não tiver o prefixo da organização do registro
 	 * @throws RecordFileMismatchException se o arquivo não existir no storage ou tiver outro tamanho ou hash
 	 * @throws RecordFileAlreadyAttachedException se o arquivo já estiver anexado a um registro
 	 */

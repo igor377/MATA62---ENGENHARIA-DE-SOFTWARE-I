@@ -1,0 +1,65 @@
+# Suíte completa (IMP-05): os dois modos de instalação e os três provedores de pagamento são cobertos pelos testes.
+name: Testes
+
+on:
+  pull_request:
+    branches: [desenv, main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: bash mvnw -B -ntp verify
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: relatorios-de-teste
+          path: target/surefire-reports
+
+  navegador:
+    name: Captura com navegador real
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Instala ffmpeg e o Chromium do Playwright
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          bash mvnw -B -ntp compile dependency:copy-dependencies \
+            -DincludeGroupIds=com.microsoft.playwright,com.google.code.gson -DoutputDirectory=target/playwright-cli
+          java -cp "target/playwright-cli/*" com.microsoft.playwright.CLI install --with-deps chromium
+      - run: bash mvnw -B -ntp test -Dgroups=navegador -DexcludedGroups=
+
+  volta-de-versao:
+    name: Volta de versão
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      # A versão anterior é a última tag; antes da primeira, o fim da Fase 6.
+      - run: sh scripts/volta-de-versao.sh "$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || echo 56a7cb4)"

@@ -32,7 +32,8 @@ public class CreditsMapper {
 				: new PixResponse(purchase.getPixQrCodeImage(), purchase.getPixCopyPaste(), purchase.getPixExpiresAt());
 		return new PaymentResponse(purchase.getId(), purchase.getPackageCode(), purchase.getPackageName(),
 				purchase.getMethod(), purchase.getStatus(), purchase.getTotalPrice(), purchase.getCredits(),
-				purchase.getCreatedAt(), purchase.getDecidedAt(), pix, purchase.getCheckoutUrl());
+				purchase.getCreatedAt(), purchase.getDecidedAt(), pix, purchase.getCheckoutUrl(),
+				purchase.getExpiresAt());
 	}
 
 	public PaymentPageResponse toPage(Page<Purchase> page) {

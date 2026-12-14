@@ -1,6 +1,7 @@
 package br.ufba.veridt.identity.internal.config;
 
 import java.io.IOException;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -10,6 +11,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import br.ufba.veridt.identity.MembershipProvider;
+import br.ufba.veridt.identity.internal.service.ResponsiblePersons;
+import br.ufba.veridt.shared.session.ResponsiblePerson;
 import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -19,14 +22,17 @@ import jakarta.servlet.http.HttpSession;
 
 /**
  * Põe a organização ativa da sessão no {@link OrganizationContext} durante a requisição. Se a sessão autenticada ainda
- * não tem uma (aberta antes desta versão), escolhe a padrão pelo {@link MembershipProvider} e a guarda.
+ * não tem uma (aberta antes desta versão), escolhe a padrão pelo {@link MembershipProvider} e a guarda. Do mesmo modo
+ * refaz a cópia do responsável ({@link ResponsiblePerson}, P5) que falte numa sessão aberta antes da V18.
  */
 class ActiveOrganizationFilter extends OncePerRequestFilter {
 
 	private final ObjectProvider<MembershipProvider> memberships;
+	private final ResponsiblePersons responsiblePersons;
 
-	ActiveOrganizationFilter(ObjectProvider<MembershipProvider> memberships) {
+	ActiveOrganizationFilter(ObjectProvider<MembershipProvider> memberships, ResponsiblePersons responsiblePersons) {
 		this.memberships = memberships;
+		this.responsiblePersons = responsiblePersons;
 	}
 
 	@Override
@@ -48,6 +54,10 @@ class ActiveOrganizationFilter extends OncePerRequestFilter {
 			return null;
 		}
 		HttpSession session = request.getSession(false);
+		if (session != null && session.getAttribute(ResponsiblePerson.SESSION_ATTRIBUTE) == null) {
+			userId(authentication).flatMap(responsiblePersons::forUser)
+				.ifPresent(person -> session.setAttribute(ResponsiblePerson.SESSION_ATTRIBUTE, person));
+		}
 		if (session != null && session.getAttribute(OrganizationContext.SESSION_ATTRIBUTE) instanceof OrganizationContext
 				stored) {
 			return stored;
@@ -64,14 +74,17 @@ class ActiveOrganizationFilter extends OncePerRequestFilter {
 		if (provider == null) {
 			return null;
 		}
-		UUID userId;
+		return userId(authentication).flatMap(provider::defaultOrganization).orElse(null);
+	}
+
+	/** O nome do principal é o UUID do usuário; outro formato (usuário de teste) não tem conta. */
+	private static Optional<UUID> userId(Authentication authentication) {
 		try {
-			userId = UUID.fromString(authentication.getName());
+			return Optional.of(UUID.fromString(authentication.getName()));
 		}
 		catch (IllegalArgumentException ex) {
-			return null;
+			return Optional.empty();
 		}
-		return provider.defaultOrganization(userId).orElse(null);
 	}
 
 }

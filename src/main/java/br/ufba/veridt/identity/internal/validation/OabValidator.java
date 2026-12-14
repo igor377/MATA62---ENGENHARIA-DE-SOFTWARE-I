@@ -7,17 +7,17 @@ import br.ufba.veridt.identity.internal.domain.OabRegistration;
 import br.ufba.veridt.identity.internal.domain.OabRegistrationType;
 import br.ufba.veridt.identity.internal.domain.UserType;
 import br.ufba.veridt.identity.internal.dto.OabRegistrationRequest;
-import br.ufba.veridt.identity.internal.dto.RegisterUserRequest;
+import br.ufba.veridt.identity.internal.dto.OabHolder;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 
 /** Regras entre as inscrições. O formato de cada uma é validado em {@link OabRegistrationRequest}. */
-public class OabValidator implements ConstraintValidator<ValidOab, RegisterUserRequest> {
+public class OabValidator implements ConstraintValidator<ValidOab, OabHolder> {
 
 	private static final String FIELD = "oabRegistrations";
 
 	@Override
-	public boolean isValid(RegisterUserRequest request, ConstraintValidatorContext context) {
+	public boolean isValid(OabHolder request, ConstraintValidatorContext context) {
 		if (request == null || request.type() == null) {
 			return true;
 		}

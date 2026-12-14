@@ -23,6 +23,11 @@ public class Purchase {
 	@Id
 	private UUID id;
 
+	/** Dona do pedido (TEN-03). Anulável no banco só por compatibilidade com a versão anterior (ADR-0006). */
+	@Column(name = "organizacao_id")
+	private UUID organizationId;
+
+	/** Membro que fez o pedido. */
 	@Column(name = "usuario_id", nullable = false)
 	private UUID userId;
 
@@ -70,6 +75,14 @@ public class Purchase {
 	@Column(name = "pix_expira_em")
 	private Instant pixExpiresAt;
 
+	/** Prazo para pagar; vencido e ainda pendente no provedor, a reconciliação expira o pedido (CRE-06). */
+	@Column(name = "expira_em")
+	private Instant expiresAt;
+
+	/** ID do pagamento no provedor; no cartão é diferente do ID da preferência ({@code pagamento_externo_id}). */
+	@Column(name = "pagamento_provedor_id", length = 100)
+	private String providerPaymentId;
+
 	@Embedded
 	private BillingInfo billing;
 
@@ -82,9 +95,10 @@ public class Purchase {
 	protected Purchase() {
 	}
 
-	public Purchase(UUID userId, String idempotencyKey, CreditPackage creditPackage, PaymentMethod method,
-			BillingInfo billing, Instant now) {
+	public Purchase(UUID organizationId, UUID userId, String idempotencyKey, CreditPackage creditPackage,
+			PaymentMethod method, BillingInfo billing, Instant now, Instant expiresAt) {
 		this.id = UUID.randomUUID();
+		this.organizationId = organizationId;
 		this.userId = userId;
 		this.idempotencyKey = idempotencyKey;
 		this.packageId = creditPackage.getId();
@@ -97,6 +111,7 @@ public class Purchase {
 		this.status = PurchaseStatus.PENDENTE;
 		this.billing = billing;
 		this.createdAt = now;
+		this.expiresAt = expiresAt;
 	}
 
 	public void attachPayment(String externalPaymentId, String checkoutUrl, String pixCopyPaste,
@@ -106,6 +121,14 @@ public class Purchase {
 		this.pixCopyPaste = pixCopyPaste;
 		this.pixQrCodeImage = pixQrCodeImage;
 		this.pixExpiresAt = pixExpiresAt;
+	}
+
+	public boolean hasPayment() {
+		return externalPaymentId != null;
+	}
+
+	public void recordProviderPayment(String providerPaymentId) {
+		this.providerPaymentId = providerPaymentId;
 	}
 
 	public boolean isPending() {
@@ -120,6 +143,27 @@ public class Purchase {
 		decide(PurchaseStatus.RECUSADO, now);
 	}
 
+	/** Pendente e vencido (CRE-06): não concede créditos. */
+	public void expire(Instant now) {
+		decide(PurchaseStatus.EXPIRADO, now);
+	}
+
+	public boolean isExpired() {
+		return status == PurchaseStatus.EXPIRADO;
+	}
+
+	/**
+	 * O provedor confirmou o pagamento de um pedido já expirado (Pix pago no limite): o dinheiro entrou, então os
+	 * créditos são concedidos.
+	 */
+	public void approveAfterExpiry(Instant now) {
+		if (!isExpired()) {
+			throw new IllegalStateException("O pedido não está expirado");
+		}
+		this.status = PurchaseStatus.APROVADO;
+		this.decidedAt = now;
+	}
+
 	private void decide(PurchaseStatus decision, Instant now) {
 		if (!isPending()) {
 			throw new IllegalStateException("O pedido já foi decidido");
@@ -130,6 +174,10 @@ public class Purchase {
 
 	public UUID getId() {
 		return id;
+	}
+
+	public UUID getOrganizationId() {
+		return organizationId;
 	}
 
 	public UUID getUserId() {
@@ -182,6 +230,14 @@ public class Purchase {
 
 	public Instant getPixExpiresAt() {
 		return pixExpiresAt;
+	}
+
+	public Instant getExpiresAt() {
+		return expiresAt;
+	}
+
+	public String getProviderPaymentId() {
+		return providerPaymentId;
 	}
 
 	public BillingInfo getBilling() {

@@ -2,6 +2,10 @@ package br.ufba.veridt.records;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -15,8 +19,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -24,12 +30,18 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.TestConstructor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import br.ufba.veridt.TestcontainersConfiguration;
+import br.ufba.veridt.anchoring.AnchorSubject;
+import br.ufba.veridt.anchoring.EvidenceAnchoring;
 import br.ufba.veridt.shared.audit.AuditLog;
 import br.ufba.veridt.shared.audit.AuditRepository;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
+import br.ufba.veridt.shared.tenancy.Role;
 import br.ufba.veridt.storage.FileStorage;
 import br.ufba.veridt.storage.InMemoryFileStorage;
+import br.ufba.veridt.storage.StorageKeys;
 import br.ufba.veridt.storage.StoredFile;
 import jakarta.validation.ConstraintViolationException;
 
@@ -52,13 +64,19 @@ class RecordsModuleTests {
 
 	private static final String SITE = "https://exemplo.com/pagina";
 
+	/** A ancoragem é outro módulo: aqui só se confere o pedido. */
+	@MockitoBean
+	EvidenceAnchoring anchoring;
+
 	private final RecordWriter writer;
 	private final FileStorage storage;
 	private final JdbcTemplate jdbc;
 
+	private UUID organizacao;
 	private UUID ana;
 
-	RecordsModuleTests(RecordWriter writer, FileStorage storage, JdbcTemplate jdbc) {
+	RecordsModuleTests(RecordWriter writer, FileStorage storage,
+			@Qualifier(TestcontainersConfiguration.OWNER) JdbcTemplate jdbc) {
 		this.writer = writer;
 		this.storage = storage;
 		this.jdbc = jdbc;
@@ -66,7 +84,15 @@ class RecordsModuleTests {
 
 	@BeforeEach
 	void preparar() {
+		organizacao = UUID.randomUUID();
 		ana = UUID.randomUUID();
+		// Como numa requisição: as transações abertas pelo RecordWriter definem a organização no banco (RLS).
+		OrganizationContext.set(new OrganizationContext(organizacao, Role.ADMINISTRADOR));
+	}
+
+	@AfterEach
+	void limparOrganizacao() {
+		OrganizationContext.clear();
 	}
 
 	@Test
@@ -85,6 +111,15 @@ class RecordsModuleTests {
 				registro.id());
 		assertThat(linha.get("status")).isEqualTo("CONCLUIDO");
 		assertThat(linha.get("finalizado_em")).isNotNull();
+		verify(anchoring).request(eq(organizacao), eq(AnchorSubject.record(registro.id())), any());
+	}
+
+	@Test
+	void registroSemArquivosNaoPedeAncoragem() {
+		RecordRef registro = iniciar();
+		writer.interrupt(registro.id());
+
+		verify(anchoring, never()).request(any(), eq(AnchorSubject.record(registro.id())), any());
 	}
 
 	@Test
@@ -129,11 +164,58 @@ class RecordsModuleTests {
 		NewRecordFile hashErrado = new NewRecordFile(RecordFileKind.IMAGEM,
 				new StoredFile(gravado.key(), gravado.size(), "0".repeat(64)), "image/png", SITE, Instant.now());
 		NewRecordFile inexistente = new NewRecordFile(RecordFileKind.IMAGEM,
-				new StoredFile("registros/nao-existe.png", 1, "0".repeat(64)), "image/png", SITE, Instant.now());
+				new StoredFile(StorageKeys.organizationPrefix(organizacao) + "nao-existe.png", 1, "0".repeat(64)), "image/png", SITE, Instant.now());
 
 		assertThatThrownBy(() -> writer.attach(registro.id(), hashErrado)).isInstanceOf(RecordFileMismatchException.class);
 		assertThatThrownBy(() -> writer.attach(registro.id(), inexistente))
 			.isInstanceOf(RecordFileMismatchException.class);
+	}
+
+	@Test
+	void registroIndicaOPrefixoDaOrganizacaoERecusaChaveDeFora() {
+		RecordRef registro = iniciar();
+		assertThat(registro.storagePrefix())
+			.isEqualTo("organizacoes/" + organizacao + "/registros/" + registro.id() + "/");
+
+		StoredFile deOutra = gravar(StorageKeys.organizationPrefix(UUID.randomUUID()) + "registros/x/parte.bin");
+		StoredFile semPrefixo = gravar("registros/" + UUID.randomUUID() + "/parte.bin");
+
+		assertThatThrownBy(() -> writer.attach(registro.id(),
+				new NewRecordFile(RecordFileKind.IMAGEM, deOutra, "image/png", SITE, Instant.now())))
+			.isInstanceOf(RecordFileOutsideOrganizationException.class);
+		assertThatThrownBy(() -> writer.attach(registro.id(),
+				new NewRecordFile(RecordFileKind.IMAGEM, semPrefixo, "image/png", SITE, Instant.now())))
+			.isInstanceOf(RecordFileOutsideOrganizationException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM arquivo_registro WHERE registro_id = ?", Integer.class,
+				registro.id()))
+			.isZero();
+	}
+
+	@Test
+	void registroAntigoSemOrganizacaoFicaInvisivelAteAMigracao() {
+		UUID antigo = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO registro (id, usuario_id, titulo, url, responsavel_nome, status, iniciado_em)
+				VALUES (?, ?, 'Anterior à V12', ?, 'Ana Souza', 'EM_ANDAMENTO', now())
+				""", antigo, ana, SITE);
+		StoredFile chaveAntiga = gravar("registros/" + antigo + "/parte-0001.png");
+
+		// O RLS não mostra linhas sem organização: migrar_recursos_para_organizacoes() as leva para a pessoal (V12).
+		assertThatThrownBy(() -> writer.attach(antigo,
+				new NewRecordFile(RecordFileKind.IMAGEM, chaveAntiga, "image/png", SITE, Instant.now())))
+			.isInstanceOf(RecordNotFoundException.class);
+	}
+
+	@Test
+	void organizacaoDoRegistroNaoMudaPeloBanco() {
+		RecordRef registro = iniciar();
+
+		assertThatThrownBy(() -> jdbc.update(
+				"UPDATE registro SET organizacao_id = ?, status = 'CONCLUIDO', finalizado_em = now() WHERE id = ?",
+				UUID.randomUUID(), registro.id()))
+			.isInstanceOf(DataAccessException.class);
+		assertThat(jdbc.queryForObject("SELECT organizacao_id FROM registro WHERE id = ?", UUID.class, registro.id()))
+			.isEqualTo(organizacao);
 	}
 
 	@Test
@@ -166,9 +248,9 @@ class RecordsModuleTests {
 
 	@Test
 	void urlQueNaoEHttpERecusada() {
-		assertThatThrownBy(() -> writer.start(ana, new NewRecord("Título", "ftp://exemplo.com", "Ana Souza")))
+		assertThatThrownBy(() -> writer.start(organizacao, ana, new NewRecord("Título", "ftp://exemplo.com", "Ana Souza")))
 			.isInstanceOf(ConstraintViolationException.class);
-		assertThatThrownBy(() -> writer.start(ana, new NewRecord("Título", "javascript:alert(1)", "Ana Souza")))
+		assertThatThrownBy(() -> writer.start(organizacao, ana, new NewRecord("Título", "javascript:alert(1)", "Ana Souza")))
 			.isInstanceOf(ConstraintViolationException.class);
 	}
 
@@ -186,7 +268,8 @@ class RecordsModuleTests {
 			for (NewRecordFile arquivo : arquivos) {
 				tarefas.add(executor.submit(() -> {
 					largada.await();
-					return writer.attach(registro.id(), arquivo);
+					return OrganizationContext.callAs(new OrganizationContext(organizacao, Role.ADMINISTRADOR),
+							() -> writer.attach(registro.id(), arquivo));
 				}));
 			}
 			largada.countDown();
@@ -216,7 +299,7 @@ class RecordsModuleTests {
 	}
 
 	private RecordRef iniciar() {
-		return writer.start(ana, new NewRecord("Página de teste", SITE, "Ana Souza"));
+		return writer.start(organizacao, ana, new NewRecord("Página de teste", SITE, "Ana Souza"));
 	}
 
 	private NewRecordFile arquivo(RecordFileKind tipo, String tipoConteudo) {
@@ -224,7 +307,10 @@ class RecordsModuleTests {
 	}
 
 	private StoredFile gravar() {
-		String chave = "registros/" + UUID.randomUUID() + "/parte.bin";
+		return gravar(StorageKeys.organizationPrefix(organizacao) + "registros/" + UUID.randomUUID() + "/parte.bin");
+	}
+
+	private StoredFile gravar(String chave) {
 		return storage.store(chave, new ByteArrayInputStream(("conteúdo " + chave).getBytes(StandardCharsets.UTF_8)));
 	}
 

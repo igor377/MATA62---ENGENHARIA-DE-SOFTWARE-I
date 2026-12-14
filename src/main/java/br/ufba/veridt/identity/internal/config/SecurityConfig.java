@@ -30,6 +30,8 @@ import org.springframework.security.web.csrf.CsrfLogoutHandler;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import br.ufba.veridt.identity.MembershipProvider;
+import br.ufba.veridt.identity.internal.service.ResponsiblePersons;
+import br.ufba.veridt.shared.tenancy.TenancyProperties;
 
 /**
  * Nega tudo por padrão e libera só o health check e as rotas públicas de autenticação. Login e logout ficam no
@@ -37,8 +39,12 @@ import br.ufba.veridt.identity.MembershipProvider;
  * {@code XSRF-TOKEN} lido pelo frontend e devolvido no cabeçalho {@code X-XSRF-TOKEN}.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(IdentityProperties.class)
+@EnableConfigurationProperties({ IdentityProperties.class, RateLimitProperties.class, TenancyProperties.class })
 public class SecurityConfig {
+
+	/** Rotas de notificação de pagamento (credits). */
+	private static final String PAYMENT_WEBHOOKS = "/api/payments/webhook/**";
+
 
 	// Argon2id com a configuração mínima recomendada pelo OWASP: 19 MiB e 2 iterações.
 	private static final int ARGON2_SALT_BYTES = 16;
@@ -81,17 +87,21 @@ public class SecurityConfig {
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityErrorWriter errors,
-			SecurityContextRepository securityContextRepository, ObjectProvider<MembershipProvider> memberships)
-			throws Exception {
+			SecurityContextRepository securityContextRepository, ObjectProvider<MembershipProvider> memberships,
+			ResponsiblePersons responsiblePersons) throws Exception {
 		http.authorizeHttpRequests(auth -> auth
 			.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 			.requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
-			.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/password-reset",
+			.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/register/invitation",
+					"/api/auth/password-reset",
 					"/api/auth/password-reset/confirm", "/api/auth/email-confirmation/confirm",
 					"/api/auth/email-confirmation/resend")
 			.permitAll()
+			// Notificações dos provedores de pagamento (CRE-05): sem sessão nem CSRF, autenticadas pela assinatura do
+			// provedor, conferida no módulo credits.
+			.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOKS).permitAll()
 			.anyRequest().authenticated())
-			.csrf(csrf -> csrf.spa())
+			.csrf(csrf -> csrf.spa().ignoringRequestMatchers(PAYMENT_WEBHOOKS))
 			.securityContext(context -> context.securityContextRepository(securityContextRepository))
 			.formLogin(AbstractHttpConfigurer::disable)
 			.logout(AbstractHttpConfigurer::disable)
@@ -103,7 +113,7 @@ public class SecurityConfig {
 				.accessDeniedHandler((request, response, exception) -> errors.write(response, HttpStatus.FORBIDDEN,
 						"ACESSO_NEGADO", "Acesso negado.")));
 		// Organização ativa da sessão (ADR-0003). Não é um @Bean, para o Boot não registrá-lo de novo como filtro do servlet.
-		http.addFilterAfter(new ActiveOrganizationFilter(memberships), AuthorizationFilter.class);
+		http.addFilterAfter(new ActiveOrganizationFilter(memberships, responsiblePersons), AuthorizationFilter.class);
 		return http.build();
 	}
 

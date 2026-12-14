@@ -2,6 +2,9 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: veridt_postgres
+    # A integração do Boot com o Compose não cria a conexão a partir daqui: a aplicação usa APP_DB_USER (TEN-06).
+    labels:
+      org.springframework.boot.ignore: "true"
     restart: always
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -18,6 +21,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # Cria o usuário restrito da aplicação e sai (TEN-06). Roda a cada `up`, também em volume já existente.
+  postgres-roles:
+    image: postgres:16-alpine
+    container_name: veridt_postgres_roles
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER:-veridt_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - ./docker/postgres/criar-usuario-aplicacao.sh:/criar-usuario-aplicacao.sh:ro
+    entrypoint: ["sh", "/criar-usuario-aplicacao.sh"]
+    networks:
+      - veridt-net
+    labels:
+      org.springframework.boot.ignore: "true"
 
   mailpit:
     image: axllent/mailpit:v1.33.0
@@ -60,12 +86,18 @@ services:
       dockerfile: Dockerfile
     container_name: veridt_backend
     restart: always
+    # PID 1 recolhe os processos do Chromium que terminam (senao ficam zumbis, um par por captura).
+    init: true
     ports:
       - "8080:8080"
     environment:
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB}
-      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER}
-      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD}
+      # A aplicação usa um usuário sem posse das tabelas; as migrations rodam com o dono (TEN-06).
+      - SPRING_DATASOURCE_USERNAME=${APP_DB_USER:-veridt_app}
+      - SPRING_DATASOURCE_PASSWORD=${APP_DB_PASSWORD}
+      - SPRING_FLYWAY_USER=${POSTGRES_USER}
+      - SPRING_FLYWAY_PASSWORD=${POSTGRES_PASSWORD}
+      - APP_DB_USER=${APP_DB_USER:-veridt_app}
       - SPRING_JPA_HIBERNATE_DDL_AUTO=validate
       - SPRING_MAIL_HOST=mailpit
       - SPRING_MAIL_PORT=1025
@@ -78,8 +110,23 @@ services:
       - CONFIRMATION_URL=${CONFIRMATION_URL:-http://localhost:3000/confirmar-email}
       - CONFIRMATION_TOKEN_VALIDITY=${CONFIRMATION_TOKEN_VALIDITY:-24h}
       - UNCONFIRMED_ACCOUNT_RETENTION=${UNCONFIRMED_ACCOUNT_RETENTION:-7d}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-}
+      - INVITATION_URL=${INVITATION_URL:-http://localhost:3000/convite}
+      - INVITATION_VALIDITY=${INVITATION_VALIDITY:-7d}
+      - INVITATIONS_PER_HOUR=${INVITATIONS_PER_HOUR:-20}
+      - INVITATIONS_PER_EMAIL_PER_HOUR=${INVITATIONS_PER_EMAIL_PER_HOUR:-3}
       # Só em desenvolvimento: permite aprovar o próprio pedido de créditos sem provedor de pagamento.
       - PAYMENT_SIMULATION_ENABLED=${PAYMENT_SIMULATION_ENABLED:-true}
+      # fake, mercadopago ou contract (o modo dedicado exige contract).
+      - PAYMENT_PROVIDER=${PAYMENT_PROVIDER:-fake}
+      - PAYMENT_PIX_VALIDITY=${PAYMENT_PIX_VALIDITY:-30m}
+      - PAYMENT_CHECKOUT_VALIDITY=${PAYMENT_CHECKOUT_VALIDITY:-24h}
+      - PAYMENT_RECONCILIATION_INTERVAL=${PAYMENT_RECONCILIATION_INTERVAL:-PT10M}
+      - BILLING_RETENTION=${BILLING_RETENTION:-5y}
+      - MERCADOPAGO_ACCESS_TOKEN=${MERCADOPAGO_ACCESS_TOKEN:-}
+      - MERCADOPAGO_WEBHOOK_SECRET=${MERCADOPAGO_WEBHOOK_SECRET:-}
+      - MERCADOPAGO_NOTIFICATION_URL=${MERCADOPAGO_NOTIFICATION_URL:-}
+      - MERCADOPAGO_RETURN_URL=${MERCADOPAGO_RETURN_URL:-http://localhost:3000/creditos/pagamento}
       - S3_ENDPOINT=http://seaweedfs:8333
       - S3_ACCESS_KEY=${S3_ACCESS_KEY:-veridt}
       - S3_SECRET_KEY=${S3_SECRET_KEY:-veridt-dev-secret}
@@ -87,7 +134,39 @@ services:
       # Só o nginx do frontend (IP fixo abaixo) pode informar o IP real do cliente no X-Forwarded-For.
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.28.0.10}
       - AUDIT_VERIFICATION_INTERVAL=${AUDIT_VERIFICATION_INTERVAL:-PT6H}
+      - AUDIT_ORIGIN_RETENTION=${AUDIT_ORIGIN_RETENTION:-180d}
+      - AUDIT_ORIGIN_RETENTION_INTERVAL=${AUDIT_ORIGIN_RETENTION_INTERVAL:-PT24H}
+      # Captura: Chromium do Playwright e ffmpeg vêm na imagem; cada captura simultânea usa um navegador.
+      - CAPTURE_ENGINE=${CAPTURE_ENGINE:-PLAYWRIGHT}
+      - CAPTURE_MAX_CONCURRENT=${CAPTURE_MAX_CONCURRENT:-2}
+      - CAPTURE_MAX_DURATION=${CAPTURE_MAX_DURATION:-1h}
+      - CAPTURE_PAGE_LOAD_TIMEOUT=${CAPTURE_PAGE_LOAD_TIMEOUT:-30s}
+      - CAPTURE_ALLOWED_ORIGINS=${CAPTURE_ALLOWED_ORIGINS:-http://localhost:3000}
+      # Ancoragem externa (ADR-0005): FAKE só em desenvolvimento. Em produção, TSA RFC 3161 e assinatura da Veridt.
+      - ANCHORING_INSTALLATION_ID=${ANCHORING_INSTALLATION_ID:-veridt-dev}
+      - ANCHORING_INSTALLATION_CERTIFICATE=${ANCHORING_INSTALLATION_CERTIFICATE:-}
+      - ANCHORING_RETRY_INTERVAL=${ANCHORING_RETRY_INTERVAL:-PT1M}
+      - ANCHORING_MAX_BACKOFF=${ANCHORING_MAX_BACKOFF:-PT1H}
+      - ANCHORING_AUDIT_INTERVAL=${ANCHORING_AUDIT_INTERVAL:-PT24H}
+      - ANCHORING_TSA_PROVIDER=${ANCHORING_TSA_PROVIDER:-FAKE}
+      - ANCHORING_TSA_URL=${ANCHORING_TSA_URL:-}
+      - ANCHORING_TSA_TRUSTED_CERTIFICATE=${ANCHORING_TSA_TRUSTED_CERTIFICATE:-}
+      - ANCHORING_SIGNER_PROVIDER=${ANCHORING_SIGNER_PROVIDER:-FAKE}
+      - ANCHORING_SIGNER_KEYSTORE_PATH=${ANCHORING_SIGNER_KEYSTORE_PATH:-}
+      - ANCHORING_SIGNER_KEYSTORE_PASSWORD=${ANCHORING_SIGNER_KEYSTORE_PASSWORD:-}
+      - ANCHORING_SIGNER_URL=${ANCHORING_SIGNER_URL:-}
+      - ANCHORING_SIGNER_TOKEN=${ANCHORING_SIGNER_TOKEN:-}
+      # Modo da instalação (SHARED ou DEDICATED). No dedicado, desligue a simulação de pagamento: a aplicação não sobe.
+      - TENANCY_MODE=${TENANCY_MODE:-SHARED}
+      - INSTALLATION_ORGANIZATION_ID=${INSTALLATION_ORGANIZATION_ID:-}
+      - INSTALLATION_ORGANIZATION_TYPE=${INSTALLATION_ORGANIZATION_TYPE:-}
+      - INSTALLATION_ORGANIZATION_NAME=${INSTALLATION_ORGANIZATION_NAME:-}
+      - INSTALLATION_ADMIN_NAME=${INSTALLATION_ADMIN_NAME:-}
+      - INSTALLATION_ADMIN_EMAIL=${INSTALLATION_ADMIN_EMAIL:-}
+      - INSTALLATION_ADMIN_CPF=${INSTALLATION_ADMIN_CPF:-}
     depends_on:
+      postgres-roles:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       mailpit:

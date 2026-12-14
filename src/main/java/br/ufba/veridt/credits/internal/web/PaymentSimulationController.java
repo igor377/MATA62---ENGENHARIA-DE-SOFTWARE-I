@@ -3,7 +3,6 @@ package br.ufba.veridt.credits.internal.web;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,11 +13,12 @@ import br.ufba.veridt.credits.internal.dto.PaymentResponse;
 import br.ufba.veridt.credits.internal.dto.PaymentSimulationRequest;
 import br.ufba.veridt.credits.internal.service.PaymentConfirmationService;
 import jakarta.validation.Valid;
+import br.ufba.veridt.shared.tenancy.OrganizationContext;
 import br.ufba.veridt.shared.tenancy.Permission;
 import br.ufba.veridt.shared.tenancy.RequiresPermission;
 
 /**
- * Só para desenvolvimento, enquanto não há provedor: aprova ou recusa o próprio pedido pelo mesmo serviço que o
+ * Só para desenvolvimento, enquanto não há provedor: aprova ou recusa um pedido da organização ativa pelo mesmo serviço que o
  * webhook usará. Só existe com {@code veridt.payment.simulation-enabled=true}; nunca ligue em produção, porque
  * qualquer usuário conseguiria se dar créditos.
  */
@@ -35,9 +35,10 @@ public class PaymentSimulationController {
 
 	@RequiresPermission(Permission.COMPRAR_CREDITOS)
 	@PostMapping("/{id}/simulation")
-	public PaymentResponse simulate(Authentication authentication, @PathVariable UUID id,
+	public PaymentResponse simulate(@PathVariable UUID id,
 			@Valid @RequestBody PaymentSimulationRequest request) {
-		return confirmationService.simulate(CurrentUser.id(authentication), id, request.approved());
+		return confirmationService.simulate(OrganizationContext.require().organizationId(), id,
+				request.approved());
 	}
 
 }
