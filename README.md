@@ -25,7 +25,7 @@ Os 16 requisitos e a nova demanda do cliente estão implementados ([Sprint 1](do
 
 - **Registros (REQ 12, 13 e 15):** modelo do registro e dos arquivos, protegido contra alteração no banco, listagem, detalhes, relatório em PDF (REQ 14) e exportação em ZIP com verificação de integridade.
 
-- **Organizações (nova demanda, parcial):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Criação de escritórios, convites por e-mail e gestão de membros e papéis.
+- **Organizações (nova demanda):** organização pessoal de cada usuário, organização ativa na sessão com troca rápida e permissão por papel em cada rota. Créditos, pedidos e registros pertencem à organização. Criação de escritórios, convites por e-mail e gestão de membros e papéis.
 
 - **Isolamento no banco (nova demanda):** a aplicação conecta com um usuário que não é dono das tabelas, e o Row-Level Security do PostgreSQL só mostra as linhas da organização ativa. Há também o modo dedicado, com uma única organização por instalação.
 
@@ -55,11 +55,11 @@ O sistema é um monólito modular, particionado por domínio. As fronteiras entr
 | `identity` | Cadastro, login, logout e recuperação de senha | REQ 01-04 | Pronto |
 | `notification` | Envio assíncrono de e-mails | REQ 02, 07, 10 e 11 | Pronto |
 | `storage` | Armazenamento e integridade dos arquivos | Suporte a `capture` e `records` | Pronto |
-| `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Parcial: falta o provedor de pagamento |
+| `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Pronto |
 | `capture` | Captura de tela e gravação de navegação | REQ 08-11 | Pronto |
-| `records` | Listagem, detalhes, relatórios e exportação em ZIP | REQ 12-15 | Parcial (sem relatório) |
-| `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | Parcial: organização pessoal, organização ativa e permissões; faltam convites e membros |
-| `anchoring` | Carimbo do tempo e assinatura externa das evidências | Nova demanda (ADR-0005) | A fazer |
+| `records` | Listagem, detalhes, relatórios e exportação em ZIP | REQ 12-15 | Pronto |
+| `organization` | Organizações, membros, papéis e organização ativa | Nova demanda (ADR-0003) | Pronto |
+| `anchoring` | Carimbo do tempo e assinatura externa das evidências | Nova demanda (ADR-0005) | Pronto |
 
 Dependências permitidas entre módulos: `identity` → `notification`, `credits` → `notification`, `records` → `storage`, `anchoring`, `capture` → `credits`, `records`, `notification`, `storage` e `organization` → `identity`, `notification`; `anchoring` não depende de ninguém. O pacote `shared` não é um módulo: guarda o tratamento de erros e a auditoria, usados por todos.
 
