@@ -66,6 +66,10 @@ public class User {
 		return cpf.replaceAll("\\D", "");
 	}
 
+	public void changeFullName(String fullName) {
+		this.fullName = fullName.strip();
+	}
+
 	public void changePassword(String newPasswordHash) {
 		this.passwordHash = newPasswordHash;
 	}
