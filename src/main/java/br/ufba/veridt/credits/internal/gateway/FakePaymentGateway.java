@@ -1,5 +1,6 @@
 package br.ufba.veridt.credits.internal.gateway;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -44,7 +45,7 @@ public class FakePaymentGateway implements PaymentGateway {
 	}
 
 	@Override
-	public Optional<ProviderPayment> findByPurchase(UUID purchaseId) {
+	public Optional<ProviderPayment> findByPurchase(UUID purchaseId, PaymentMethod method, Instant createdAt) {
 		return Optional.empty();
 	}
 

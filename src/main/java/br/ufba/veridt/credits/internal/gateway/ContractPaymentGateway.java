@@ -1,7 +1,10 @@
 package br.ufba.veridt.credits.internal.gateway;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+
+import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -28,7 +31,7 @@ public class ContractPaymentGateway implements PaymentGateway {
 	}
 
 	@Override
-	public Optional<ProviderPayment> findByPurchase(UUID purchaseId) {
+	public Optional<ProviderPayment> findByPurchase(UUID purchaseId, PaymentMethod method, Instant createdAt) {
 		return Optional.empty();
 	}
 

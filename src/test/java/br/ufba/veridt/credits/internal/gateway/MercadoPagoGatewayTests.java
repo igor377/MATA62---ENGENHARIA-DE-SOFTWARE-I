@@ -44,17 +44,22 @@ class MercadoPagoGatewayTests {
 		assertThat(sessao.pix().copyPaste()).startsWith("00020126PIX-SIMULADO-");
 		assertThat(sessao.pix().qrCodeImage()).isEqualTo("data:image/png;base64,iVBORw0KGgo=");
 		assertThat(sessao.pix().expiresAt()).isEqualTo(prazo);
-		assertThat(sessao.externalId()).matches("[0-9]+");
+		assertThat(sessao.externalId()).matches("ORD[0-9]+");
 		FakeMercadoPago.Requisicao requisicao = mercadoPago.requisicoes().getFirst();
-		assertThat(requisicao.caminho()).isEqualTo("/v1/payments");
+		assertThat(requisicao.caminho()).isEqualTo("/v1/orders");
 		assertThat(requisicao.autorizacao()).isEqualTo("Bearer " + FakeMercadoPago.TOKEN);
 		assertThat(requisicao.chaveIdempotencia()).isEqualTo(pedido.toString());
 		JsonNode corpo = requisicao.corpo();
-		assertThat(corpo.path("payment_method_id").asString()).isEqualTo("pix");
+		assertThat(corpo.path("type").asString()).isEqualTo("online");
 		assertThat(corpo.path("external_reference").asString()).isEqualTo(pedido.toString());
-		assertThat(corpo.path("transaction_amount").decimalValue()).isEqualByComparingTo("150.00");
-		assertThat(corpo.path("notification_url").asString()).isEqualTo(WEBHOOK);
-		assertThat(corpo.path("date_of_expiration").asString()).isEqualTo("2026-12-07T10:00:00.000+00:00");
+		assertThat(corpo.path("total_amount").asString()).isEqualTo("150.00");
+		JsonNode cobranca = corpo.path("transactions").path("payments").path(0);
+		assertThat(cobranca.path("amount").asString()).isEqualTo("150.00");
+		assertThat(cobranca.path("payment_method").path("id").asString()).isEqualTo("pix");
+		// O prazo vai como duração a partir de agora.
+		assertThat(cobranca.path("expiration_time").asString()).startsWith("PT");
+		assertThat(corpo.path("payer").path("first_name").asString()).isEqualTo("Ana");
+		assertThat(corpo.path("payer").path("last_name").asString()).isEqualTo("Souza");
 		assertThat(corpo.path("payer").path("email").asString()).isEqualTo("ana@exemplo.com");
 		assertThat(corpo.path("payer").path("identification").path("number").asString()).isEqualTo("52998224725");
 	}
@@ -87,11 +92,31 @@ class MercadoPagoGatewayTests {
 			assertThat(pagamento.state()).isEqualTo(ProviderPaymentState.APROVADO);
 			assertThat(pagamento.amount()).isEqualByComparingTo("150.00");
 		});
-		assertThat(gateway.findByPurchase(pedido)).map(ProviderPayment::id).hasValue(id);
-		assertThat(gateway.findByPurchase(UUID.randomUUID())).isEmpty();
+		assertThat(gateway.findByPurchase(pedido, PaymentMethod.MERCADO_PAGO, Instant.now())).map(ProviderPayment::id)
+			.hasValue(id);
+		assertThat(gateway.findByPurchase(UUID.randomUUID(), PaymentMethod.MERCADO_PAGO, Instant.now())).isEmpty();
 		assertThat(gateway.findPayment("999")).isEmpty();
 		// Só dígitos chegam à URL.
 		assertThat(gateway.findPayment("../v1/outro")).isEmpty();
+	}
+
+	@Test
+	void consultaDaOrderDoPix() {
+		UUID pedido = UUID.randomUUID();
+		String id = gateway.start(inicio(pedido, PaymentMethod.PIX, Instant.now().plusSeconds(1800))).externalId();
+		assertThat(gateway.findPayment(id)).map(ProviderPayment::state).hasValue(ProviderPaymentState.PENDENTE);
+
+		mercadoPago.pagar(pedido, "approved", new BigDecimal("150.00"));
+
+		assertThat(gateway.findByPurchase(pedido, PaymentMethod.PIX, Instant.now())).hasValueSatisfying(pagamento -> {
+			assertThat(pagamento.id()).isEqualTo(id);
+			assertThat(pagamento.purchaseId()).isEqualTo(pedido);
+			assertThat(pagamento.state()).isEqualTo(ProviderPaymentState.APROVADO);
+			assertThat(pagamento.amount()).isEqualByComparingTo("150.00");
+		});
+		assertThat(MercadoPagoGateway.orderState("canceled", "expired")).isEqualTo(ProviderPaymentState.PENDENTE);
+		assertThat(MercadoPagoGateway.orderState("failed", "failed")).isEqualTo(ProviderPaymentState.RECUSADO);
+		assertThat(MercadoPagoGateway.orderState("processed", "accredited")).isEqualTo(ProviderPaymentState.APROVADO);
 	}
 
 	@Test
@@ -108,7 +133,7 @@ class MercadoPagoGatewayTests {
 		mercadoPago.foraDoAr(true);
 		assertThatThrownBy(() -> gateway.start(inicio(UUID.randomUUID(), PaymentMethod.PIX, Instant.now())))
 			.isInstanceOf(PaymentUnavailableException.class);
-		assertThatThrownBy(() -> gateway.findByPurchase(UUID.randomUUID()))
+		assertThatThrownBy(() -> gateway.findByPurchase(UUID.randomUUID(), PaymentMethod.PIX, Instant.now()))
 			.isInstanceOf(PaymentUnavailableException.class);
 
 		mercadoPago.foraDoAr(false);

@@ -1,7 +1,10 @@
 package br.ufba.veridt.credits.internal.gateway;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+
+import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 
 /**
  * Provedor de pagamento (CRE-04). Inicia a cobrança e responde como está um pagamento; nunca aprova nada por conta
@@ -22,6 +25,6 @@ public interface PaymentGateway {
 	Optional<ProviderPayment> findPayment(String providerPaymentId);
 
 	/** O pagamento mais recente do pedido, se houver (reconciliação). */
-	Optional<ProviderPayment> findByPurchase(UUID purchaseId);
+	Optional<ProviderPayment> findByPurchase(UUID purchaseId, PaymentMethod method, Instant createdAt);
 
 }

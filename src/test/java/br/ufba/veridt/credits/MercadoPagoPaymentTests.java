@@ -280,7 +280,7 @@ class MercadoPagoPaymentTests {
 	/** Notificação como o Mercado Pago manda: sem sessão, sem CSRF, assinada. */
 	private ResultActions notificar(String pagamento) throws Exception {
 		String requisicao = UUID.randomUUID().toString();
-		return mvc.perform(post(WEBHOOK).param("type", "payment")
+		return mvc.perform(post(WEBHOOK).param("type", tipo(pagamento))
 			.param("data.id", pagamento)
 			.header("x-signature", assinatura.header(requisicao, pagamento, Instant.now().getEpochSecond()))
 			.header("x-request-id", requisicao)
@@ -289,8 +289,13 @@ class MercadoPagoPaymentTests {
 	}
 
 	private String corpo(String pagamento) {
-		return json.writeValueAsString(Map.of("action", "payment.updated", "type", "payment", "data",
+		return json.writeValueAsString(Map.of("action", tipo(pagamento) + ".updated", "type", tipo(pagamento), "data",
 				Map.of("id", pagamento)));
+	}
+
+	/** O Pix é avisado como order; o cartão, como payment. */
+	private static String tipo(String pagamento) {
+		return pagamento.startsWith("ORD") ? "order" : "payment";
 	}
 
 	private String idDe(ResultActions resultado) throws Exception {

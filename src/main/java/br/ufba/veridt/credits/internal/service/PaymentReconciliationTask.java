@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import br.ufba.veridt.credits.internal.domain.PaymentMethod;
 import br.ufba.veridt.credits.internal.domain.Purchase;
 import br.ufba.veridt.credits.internal.domain.PurchaseStatus;
 import br.ufba.veridt.credits.internal.gateway.PaymentGateway;
@@ -64,7 +65,7 @@ public class PaymentReconciliationTask {
 	private void reconcile(UUID organizationId, Pending purchase) {
 		Optional<ProviderPayment> payment;
 		try {
-			payment = gateway.findByPurchase(purchase.id());
+			payment = gateway.findByPurchase(purchase.id(), purchase.method(), purchase.createdAt());
 		}
 		catch (PaymentUnavailableException ex) {
 			log.warn("Reconciliação do pedido {} adiada: provedor indisponível", purchase.id());
@@ -82,10 +83,11 @@ public class PaymentReconciliationTask {
 		});
 	}
 
-	private record Pending(UUID id, Instant expiresAt) {
+	private record Pending(UUID id, PaymentMethod method, Instant createdAt, Instant expiresAt) {
 
 		static Pending of(Purchase purchase) {
-			return new Pending(purchase.getId(), purchase.getExpiresAt());
+			return new Pending(purchase.getId(), purchase.getMethod(), purchase.getCreatedAt(),
+					purchase.getExpiresAt());
 		}
 
 	}

@@ -46,7 +46,7 @@ public class PaymentWebhookService {
 	}
 
 	/**
-	 * @param type tipo do recurso notificado; só {@code payment} interessa
+	 * @param type tipo do recurso notificado: {@code order} (Pix) ou {@code payment} (cartão)
 	 * @throws UnauthorizedException se a assinatura não confere (401)
 	 */
 	public void handle(String type, String dataId, String signatureHeader, String requestId) {
@@ -55,7 +55,7 @@ public class PaymentWebhookService {
 					"ASSINATURA_INVALIDA");
 			throw new UnauthorizedException("NOTIFICACAO_INVALIDA", "Assinatura da notificação inválida.");
 		}
-		if (!"payment".equals(type)) {
+		if (!"payment".equals(type) && !"order".equals(type)) {
 			return;
 		}
 		Optional<ProviderPayment> payment = gateway.findPayment(dataId);

@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -32,14 +33,15 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Mercado Pago (CRE-04, P9) pela API REST, sem SDK:
  * <ul>
- * <li>Pix: {@code POST /v1/payments} com {@code payment_method_id=pix}; devolve o QR Code e o copia-e-cola;</li>
+ * <li>Pix: {@code POST /v1/orders} (API de Orders); devolve o QR Code e o copia-e-cola;</li>
  * <li>cartão: {@code POST /checkout/preferences} (Checkout Pro); devolve o endereço do checkout;</li>
- * <li>consulta: {@code GET /v1/payments/{id}} (webhook) e {@code GET /v1/payments/search} pela referência externa
- * (reconciliação).</li>
+ * <li>consulta (webhook e reconciliação): {@code /v1/orders} no Pix e {@code /v1/payments} no cartão, por ID ou pela
+ * referência externa.</li>
  * </ul>
  * A referência externa de toda cobrança é o ID do pedido, e o ID do pedido também é a chave de idempotência do Mercado
  * Pago: repetir a criação não cobra duas vezes. Erros e falhas de rede viram {@link PaymentUnavailableException}; o
- * log só leva o código HTTP, nunca o corpo (tem dados do pagador) nem a credencial.
+ * log só leva o código HTTP e os códigos de erro do Mercado Pago, nunca o corpo (tem dados do pagador) nem a
+ * credencial.
  */
 @Component
 @ConditionalOnProperty(name = "veridt.payment.provider", havingValue = PaymentProperties.MERCADO_PAGO)
@@ -71,29 +73,45 @@ public class MercadoPagoGateway implements PaymentGateway {
 	}
 
 	private PaymentSession pix(PaymentStart request) {
+		String amount = request.amount().setScale(2).toPlainString();
+		String[] name = request.payer().fullName().strip().split("\\s+", 2);
 		Map<String, Object> payer = new LinkedHashMap<>();
 		payer.put("email", request.payer().email());
-		payer.put("first_name", request.payer().fullName());
+		payer.put("first_name", name[0]);
+		if (name.length > 1) {
+			payer.put("last_name", name[1]);
+		}
 		payer.put("identification", Map.of("type", "CPF", "number", request.payer().cpf()));
+		Map<String, Object> charge = new LinkedHashMap<>();
+		charge.put("amount", amount);
+		charge.put("payment_method", Map.of("id", "pix", "type", "bank_transfer"));
+		charge.put("expiration_time", validity(request.expiresAt()));
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("transaction_amount", request.amount());
-		body.put("description", request.description());
-		body.put("payment_method_id", "pix");
+		body.put("type", "online");
+		body.put("processing_mode", "automatic");
 		body.put("external_reference", request.purchaseId().toString());
-		body.put("notification_url", properties.notificationUrl());
-		body.put("date_of_expiration", date(request.expiresAt()));
+		body.put("total_amount", amount);
+		body.put("description", request.description());
 		body.put("payer", payer);
-		JsonNode payment = post("/v1/payments", request.purchaseId(), body);
-		JsonNode data = payment.path("point_of_interaction").path("transaction_data");
+		body.put("transactions", Map.of("payments", List.of(charge)));
+		// Esta API não recebe o endereço do webhook na cobrança: ele é o cadastrado no painel (evento Order).
+		JsonNode order = post("/v1/orders", request.purchaseId(), body);
+		JsonNode data = order.path("transactions").path("payments").path(0).path("payment_method");
 		String qrCode = data.path("qr_code").asString("");
 		String qrCodeImage = data.path("qr_code_base64").asString("");
-		String id = payment.path("id").asString("");
+		String id = order.path("id").asString("");
 		if (id.isEmpty() || qrCode.isEmpty()) {
 			log.warn("Mercado Pago respondeu ao Pix do pedido {} sem ID ou sem QR Code", request.purchaseId());
 			throw new PaymentUnavailableException();
 		}
 		return new PaymentSession(id, null, new PaymentSession.PixCharge(
 				qrCodeImage.isEmpty() ? null : "data:image/png;base64," + qrCodeImage, qrCode, request.expiresAt()));
+	}
+
+	/** O que falta até o prazo do pedido, em minutos inteiros e para cima, como duração ISO 8601. */
+	private static String validity(Instant expiresAt) {
+		long seconds = Math.max(0, Duration.between(Instant.now(), expiresAt).toSeconds());
+		return Duration.ofMinutes(Math.max(1, (seconds + 59) / 60)).toString();
 	}
 
 	private PaymentSession checkout(PaymentStart request) {
@@ -128,15 +146,25 @@ public class MercadoPagoGateway implements PaymentGateway {
 
 	@Override
 	public Optional<ProviderPayment> findPayment(String providerPaymentId) {
-		if (!providerPaymentId.matches("[0-9]{1,30}")) {
-			return Optional.empty();
+		if (providerPaymentId.matches("ORD[0-9A-Za-z]{1,40}")) {
+			return get("/v1/orders/" + providerPaymentId).map(this::order);
 		}
-		return get("/v1/payments/" + providerPaymentId).map(this::payment);
+		if (providerPaymentId.matches("[0-9]{1,30}")) {
+			return get("/v1/payments/" + providerPaymentId).map(this::payment);
+		}
+		return Optional.empty();
 	}
 
 	@Override
-	public Optional<ProviderPayment> findByPurchase(UUID purchaseId) {
+	public Optional<ProviderPayment> findByPurchase(UUID purchaseId, PaymentMethod method, Instant createdAt) {
 		String reference = URLEncoder.encode(purchaseId.toString(), StandardCharsets.UTF_8);
+		if (method == PaymentMethod.PIX) {
+			// A busca de orders exige um intervalo de datas, de no máximo 30 dias.
+			Instant from = createdAt.minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
+			return get("/v1/orders?begin_date=" + from + "&end_date=" + from.plus(Duration.ofDays(29))
+					+ "&external_reference=" + reference)
+				.flatMap(page -> page.path("data").valueStream().map(this::order).reduce(MercadoPagoGateway::best));
+		}
 		return get("/v1/payments/search?sort=date_created&criteria=desc&external_reference=" + reference)
 			.flatMap(page -> page.path("results").valueStream().map(this::payment).reduce(MercadoPagoGateway::best));
 	}
@@ -152,6 +180,17 @@ public class MercadoPagoGateway implements PaymentGateway {
 	private ProviderPayment payment(JsonNode node) {
 		return new ProviderPayment(node.path("id").asString(), purchase(node.path("external_reference").asString("")),
 				state(node.path("status").asString("")), amount(node.path("transaction_amount")));
+	}
+
+	private ProviderPayment order(JsonNode node) {
+		// Os valores de uma order vêm como texto; o pago só aparece depois do pagamento.
+		String amount = node.path("total_paid_amount").asString("");
+		if (amount.isEmpty()) {
+			amount = node.path("total_amount").asString("");
+		}
+		return new ProviderPayment(node.path("id").asString(), purchase(node.path("external_reference").asString("")),
+				orderState(node.path("status").asString(""), node.path("status_detail").asString("")),
+				amount.matches("[0-9]{1,12}(\\.[0-9]{1,2})?") ? new BigDecimal(amount) : null);
 	}
 
 	private static UUID purchase(String reference) {
@@ -172,6 +211,19 @@ public class MercadoPagoGateway implements PaymentGateway {
 		};
 	}
 
+	/** Uma order vencida fica pendente: quem a encerra é a reconciliação, que marca o pedido como expirado. */
+	static ProviderPaymentState orderState(String status, String detail) {
+		if (detail.equals("expired")) {
+			return ProviderPaymentState.PENDENTE;
+		}
+		return switch (status) {
+			case "processed" -> detail.equals("accredited") || detail.equals("partially_refunded")
+					? ProviderPaymentState.APROVADO : ProviderPaymentState.PENDENTE;
+			case "canceled", "failed", "refunded", "charged_back" -> ProviderPaymentState.RECUSADO;
+			default -> ProviderPaymentState.PENDENTE;
+		};
+	}
+
 	private static BigDecimal amount(JsonNode node) {
 		return node.isNumber() ? node.decimalValue() : null;
 	}
@@ -187,10 +239,26 @@ public class MercadoPagoGateway implements PaymentGateway {
 			.build();
 		HttpResponse<byte[]> response = send(request);
 		if (response.statusCode() / 100 != 2) {
-			log.warn("Mercado Pago recusou {} do pedido {}: HTTP {}", path, purchaseId, response.statusCode());
+			log.warn("Mercado Pago recusou {} do pedido {}: HTTP {} {}", path, purchaseId, response.statusCode(),
+					errorCodes(response.body()));
 			throw new PaymentUnavailableException();
 		}
 		return read(response.body());
+	}
+
+	/** Só os códigos, num formato restrito: as mensagens podem repetir dados do pagador. */
+	private List<String> errorCodes(byte[] body) {
+		try {
+			return json.readTree(body)
+				.path("errors")
+				.valueStream()
+				.map(error -> error.path("code").asString(""))
+				.filter(code -> code.matches("[A-Za-z0-9_]{1,60}"))
+				.toList();
+		}
+		catch (JacksonException ex) {
+			return List.of();
+		}
 	}
 
 	private Optional<JsonNode> get(String pathAndQuery) {

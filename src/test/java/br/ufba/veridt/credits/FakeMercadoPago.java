@@ -22,7 +22,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Mercado Pago simulado para os testes (sem rede): cria cobranças Pix e preferências, guarda os pagamentos e responde
+ * Mercado Pago simulado para os testes (sem rede): cria orders Pix e preferências, guarda os pagamentos e responde
  * às consultas como a API real. Os testes mudam o estado de um pagamento ({@link #pagar}) e tiram o serviço do ar.
  */
 public final class FakeMercadoPago implements AutoCloseable {
@@ -35,6 +35,7 @@ public final class FakeMercadoPago implements AutoCloseable {
 	private final HttpServer server;
 	private final AtomicLong ids = new AtomicLong(1_000_000);
 	private final Map<String, Map<String, Object>> payments = new ConcurrentHashMap<>();
+	private final Map<String, Map<String, Object>> orders = new ConcurrentHashMap<>();
 	private final List<Requisicao> requisicoes = Collections.synchronizedList(new ArrayList<>());
 	private volatile boolean foraDoAr;
 
@@ -74,6 +75,18 @@ public final class FakeMercadoPago implements AutoCloseable {
 	 * @return o ID do pagamento no "provedor"
 	 */
 	public String pagar(UUID pedido, String status, BigDecimal valor) {
+		Map<String, Object> order = orderDe(pedido.toString());
+		if (order != null) {
+			String[] situacao = switch (status) {
+				case "approved" -> new String[] { "processed", "accredited" };
+				case "rejected" -> new String[] { "failed", "failed" };
+				default -> new String[] { "action_required", "waiting_transfer" };
+			};
+			order.put("status", situacao[0]);
+			order.put("status_detail", situacao[1]);
+			order.put("total_paid_amount", valor.setScale(2).toPlainString());
+			return String.valueOf(order.get("id"));
+		}
 		String id = payments.values()
 			.stream()
 			.filter(payment -> pedido.toString().equals(payment.get("external_reference")))
@@ -106,21 +119,34 @@ public final class FakeMercadoPago implements AutoCloseable {
 			return;
 		}
 		String metodo = exchange.getRequestMethod();
-		if (metodo.equals("POST") && caminho.equals("/v1/payments")) {
+		if (metodo.equals("POST") && caminho.equals("/v1/orders")) {
 			JsonNode pedido = json.readTree(corpo);
-			String id = pagar(UUID.fromString(pedido.path("external_reference").asString()), "pending",
-					pedido.path("transaction_amount").decimalValue());
-			Map<String, Object> resposta = new LinkedHashMap<>(payments.get(id));
-			resposta.put("point_of_interaction", Map.of("transaction_data",
-					Map.of("qr_code", "00020126PIX-SIMULADO-" + id, "qr_code_base64", "iVBORw0KGgo=")));
-			responder(exchange, 201, resposta);
+			String id = "ORD" + ids.incrementAndGet();
+			Map<String, Object> order = new ConcurrentHashMap<>();
+			order.put("id", id);
+			order.put("external_reference", pedido.path("external_reference").asString());
+			order.put("total_amount", pedido.path("total_amount").asString());
+			order.put("status", "action_required");
+			order.put("status_detail", "waiting_transfer");
+			order.put("transactions", Map.of("payments", List.of(Map.of("payment_method",
+					Map.of("qr_code", "00020126PIX-SIMULADO-" + id, "qr_code_base64", "iVBORw0KGgo=")))));
+			orders.put(id, order);
+			responder(exchange, 201, order);
+		}
+		else if (metodo.equals("GET") && caminho.equals("/v1/orders")) {
+			Map<String, Object> order = orderDe(referencia(consulta));
+			responder(exchange, 200, Map.of("data", order == null ? List.of() : List.of(order)));
+		}
+		else if (metodo.equals("GET") && caminho.startsWith("/v1/orders/")) {
+			Map<String, Object> order = orders.get(caminho.substring("/v1/orders/".length()));
+			responder(exchange, order == null ? 404 : 200, order == null ? Map.of("message", "not found") : order);
 		}
 		else if (metodo.equals("POST") && caminho.equals("/checkout/preferences")) {
 			String id = "pref-" + ids.incrementAndGet();
 			responder(exchange, 201, Map.of("id", id, "init_point", "https://mercadopago.simulado/checkout/" + id));
 		}
 		else if (metodo.equals("GET") && caminho.equals("/v1/payments/search")) {
-			String referencia = consulta == null ? "" : consulta.replaceAll(".*external_reference=([^&]*).*", "$1");
+			String referencia = referencia(consulta);
 			List<Map<String, Object>> resultados = payments.values()
 				.stream()
 				.filter(payment -> referencia.equals(payment.get("external_reference")))
@@ -134,6 +160,18 @@ public final class FakeMercadoPago implements AutoCloseable {
 		else {
 			responder(exchange, 404, Map.of("message", "not found"));
 		}
+	}
+
+	private static String referencia(String consulta) {
+		return consulta == null ? "" : consulta.replaceAll(".*external_reference=([^&]*).*", "$1");
+	}
+
+	private Map<String, Object> orderDe(String pedido) {
+		return orders.values()
+			.stream()
+			.filter(order -> pedido.equals(order.get("external_reference")))
+			.findFirst()
+			.orElse(null);
 	}
 
 	private void responder(HttpExchange exchange, int status, Object corpo) throws IOException {
