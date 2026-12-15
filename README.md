@@ -17,7 +17,7 @@ Advogados e usuários comuns compram pacotes de créditos (básico, médio e pre
 
 Os 16 requisitos e a nova demanda do cliente estão implementados ([Sprint 1](docs/sprints/sprint-1.md) e [Sprint 2](docs/sprints/sprint-2.md)):
 
-- **Identidade (REQ 01-04):** cadastro de advogados e usuários comuns com confirmação de e-mail, login, logout, recuperação de senha e auditoria.
+- **Identidade (REQ 01-04):** cadastro de advogados e usuários comuns com confirmação de e-mail, login, logout, recuperação de senha, edição do nome, das inscrições na OAB e troca de senha pelo próprio usuário, e auditoria.
 - **Notificação:** envio assíncrono e confiável de e-mails.
 - **Armazenamento:** gravação de arquivos com SHA-256 e proteção contra sobrescrita.
 
@@ -52,7 +52,7 @@ O sistema é um monólito modular, particionado por domínio. As fronteiras entr
 
 | Módulo | Responsabilidade | Requisitos | Situação |
 |---|---|---|---|
-| `identity` | Cadastro, login, logout e recuperação de senha | REQ 01-04 | Pronto |
+| `identity` | Cadastro, login, logout, recuperação de senha e edição do perfil | REQ 01-04 | Pronto |
 | `notification` | Envio assíncrono de e-mails | REQ 02, 07, 10 e 11 | Pronto |
 | `storage` | Armazenamento e integridade dos arquivos | Suporte a `capture` e `records` | Pronto |
 | `credits` | Pacotes, saldo e pagamentos | REQ 05-07 | Pronto |
@@ -179,6 +179,9 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `POST /api/auth/login` | Público | Login com `email` e `password` em JSON; cria o cookie `SESSION`. Com o e-mail ainda não confirmado, responde 403 `EMAIL_NAO_CONFIRMADO` |
 | `POST /api/auth/logout` | Logado | Encerra a sessão |
 | `GET /api/me` | Logado | Dados do usuário logado |
+| `PATCH /api/me` | Logado | Altera o nome (`{"fullName": "..."}`) e devolve os dados atualizados. E-mail, CPF e tipo não mudam. Registros já feitos mantêm o nome do momento da captura |
+| `PUT /api/me/password` | Logado | Troca a senha (`{"currentPassword": "...", "newPassword": "..."}`). A sessão atual continua, com outro ID, e as demais sessões do usuário são encerradas. Senha atual errada responde 422 `SENHA_ATUAL_INCORRETA` |
+| `PUT /api/me/oab-registrations` | Logado, só advogado | Substitui as inscrições na OAB (`{"oabRegistrations": [{"number": "...", "state": "BA", "type": "PRINCIPAL"}]}`), com as regras do cadastro: ao menos uma, no máximo uma principal e nenhuma repetida. Serve para nova suplementar, transferência, cancelamento ou correção. Inscrição de outra conta responde 409 `OAB_JA_CADASTRADA`; usuário comum, 422 `INSCRICOES_SO_PARA_ADVOGADO` |
 | `GET /api/organizations` | Logado | Organizações do usuário (`id`, `type`, `name`, `role`, `active`), da usada por último para a mais antiga. `name` é nulo na pessoal |
 | `PUT /api/organizations/active` | Logado | Troca a organização ativa (`{"organizationId": "..."}`) sem sair do sistema. Organização da qual não é membro responde 404 `ORGANIZACAO_NAO_ENCONTRADA` |
 | `POST /api/organizations` | Logado | Cria um escritório (`{"name": "...", "type": "ESCRITORIO"}`) com o usuário como administrador. Outro tipo responde 422 `TIPO_DE_ORGANIZACAO_INVALIDO`; no modo dedicado, 422 `CRIACAO_DE_ORGANIZACAO_INDISPONIVEL` |
@@ -209,7 +212,7 @@ Todas as rotas exigem login, exceto as marcadas como públicas. As rotas de cré
 | `GET /api/records/{id}/report` | Logado | Relatório em PDF do registro ancorado. Ainda não ancorado responde 409 `RELATORIO_PENDENTE`; relatório alterado no armazenamento responde 422 `INTEGRIDADE_VIOLADA` |
 | `GET /actuator/health` | Público | Saúde da aplicação |
 
-**Limites de tentativas:** em 15 minutos, 5 senhas erradas de uma conta vindas do mesmo endereço, 30 de um endereço ou 50 de uma conta bloqueiam o login com 429 `MUITAS_TENTATIVAS` e o cabeçalho `Retry-After`, com e-mail cadastrado ou não. A redefinição de senha envia no máximo um link por minuto e 5 por hora para o mesmo e-mail (a resposta continua 202) e aceita 20 pedidos por hora de um endereço. Os contadores ficam na memória e zeram ao reiniciar. Os limites mudam por `veridt.rate-limit.*`. O endereço é o mesmo da auditoria: atrás de um proxy, configure `TRUSTED_PROXIES`, senão todos os usuários contam como um só.
+**Limites de tentativas:** em 15 minutos, 5 senhas erradas de uma conta vindas do mesmo endereço, 30 de um endereço ou 50 de uma conta bloqueiam o login com 429 `MUITAS_TENTATIVAS` e o cabeçalho `Retry-After`, com e-mail cadastrado ou não. A redefinição de senha envia no máximo um link por minuto e 5 por hora para o mesmo e-mail (a resposta continua 202) e aceita 20 pedidos por hora de um endereço. Na troca de senha logado, 5 senhas atuais erradas de uma conta em 15 minutos também respondem 429. Os contadores ficam na memória e zeram ao reiniciar. Os limites mudam por `veridt.rate-limit.*`. O endereço é o mesmo da auditoria: atrás de um proxy, configure `TRUSTED_PROXIES`, senão todos os usuários contam como um só.
 
 **Confirmação de e-mail:** o cadastro envia um link para `CONFIRMATION_URL?token=...`. A página do frontend envia esse token por `POST` para `/api/auth/email-confirmation/confirm`, e só então o login é liberado. O link vale 24 horas e só pode ser usado uma vez; o banco guarda apenas o SHA-256 do token. Contas não confirmadas em 7 dias são apagadas. Redefinir a senha também confirma o e-mail.
 
